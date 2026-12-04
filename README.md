@@ -37,6 +37,10 @@
 2. Halo 控制台 → 插件 → 安装 → 上传 JAR 并启用
 3. 「工具 → 文件分享管理」开始创建分享
 
+## API 约定
+
+Console API 的 `PUT /sharelinks/{name}` 为**全量替换**语义：省略 `description` 会清空描述，`expiresAt: null` 表示永久有效；不支持 PATCH 式部分更新。
+
 ## 数据与隐私说明
 
 - 分享的文件存储在 Halo 工作目录下插件专属目录（`plugins/sharemanager/files`），仅经本站分享接口对外提供
