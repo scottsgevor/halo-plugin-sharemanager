@@ -210,7 +210,9 @@ function confirmRemove(item: ShareItem) {
           :style="{ width: progress + '%' }"
         ></div>
       </div>
-      <span class="shrink-0">{{ progressLabel }} {{ progress }}%</span>
+      <span class="shrink-0">
+        {{ progressLabel }}<template v-if="progress > 0"> {{ progress }}%</template>
+      </span>
     </div>
 
     <div

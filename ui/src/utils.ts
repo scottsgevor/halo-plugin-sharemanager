@@ -83,13 +83,6 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function randomPassword(): string {
-  const charset = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz'
-  const values = new Uint32Array(4)
-  crypto.getRandomValues(values)
-  return Array.from(values, (value) => charset[value % charset.length]).join('')
-}
-
 export function expiryStatus(expiresAt?: string | null): {
   text: string
   danger: boolean

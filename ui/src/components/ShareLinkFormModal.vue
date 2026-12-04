@@ -9,7 +9,6 @@ import {
   copyText,
   formatShareCopyText,
   fromDateTimeLocal,
-  randomPassword,
   toDateTimeLocal,
 } from '@/utils'
 
@@ -120,10 +119,6 @@ async function loadDetail(name: string) {
   }
 }
 
-function generatePassword() {
-  form.password = randomPassword()
-}
-
 function close() {
   emit('update:visible', false)
 }
@@ -210,6 +205,8 @@ async function save() {
         label="链接标识（Slug）"
         placeholder="留空自动生成（8 位随机字符）"
         help="留空自动生成，支持 2-64 位字母、数字、- 和 _"
+        validation="matches:/^([a-zA-Z0-9_-]{2,64})?$/"
+        validation-visibility="live"
       />
       <div
         class="flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-sm"
@@ -228,23 +225,19 @@ async function save() {
         name="passwordEnabled"
         label="启用提取码"
       />
-      <div v-if="form.passwordEnabled" class="flex items-end gap-3">
-        <div class="min-w-0 flex-1">
-          <FormKit
-            v-model="form.password"
-            type="text"
-            name="password"
-            label="提取码"
-            :placeholder="
-              isEdit && currentPassword ? '留空则保持不变' : '留空自动生成'
-            "
-            help="4-8 位字母或数字，区分大小写"
-          />
-        </div>
-        <VButton class="mb-6" size="sm" @click="generatePassword">
-          随机生成
-        </VButton>
-      </div>
+      <FormKit
+        v-if="form.passwordEnabled"
+        v-model="form.password"
+        type="text"
+        name="password"
+        label="提取码"
+        :placeholder="
+          isEdit && currentPassword ? '留空则保持不变' : '留空自动生成'
+        "
+        help="4-8 位字母或数字，区分大小写；留空由服务端生成"
+        validation="matches:/^([a-zA-Z0-9]{4,8})?$/"
+        validation-visibility="live"
+      />
       <div
         v-if="form.passwordEnabled && currentPassword"
         class="text-sm text-gray-500"
