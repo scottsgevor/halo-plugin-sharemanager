@@ -5,7 +5,8 @@
     "build": "run-p type-check \"build-only {@}\" --",
     "build-only": "vite build",
     "dev": "vite build --watch --mode=development",
-    "type-check": "vue-tsc --build"
+    "type-check": "vue-tsc --build",
+    "test": "vitest run"
   },
   "dependencies": {
     "@halo-dev/api-client": "^2.27.0",
@@ -27,6 +28,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
     "vite": "^8.2.0",
+    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.7"
   },
   "packageManager": "pnpm@10.33.0",
