@@ -22,9 +22,11 @@ public final class ClientIpResolver {
         }
         var forwarded = request.getHeaders().getFirst("X-Forwarded-For");
         if (forwarded != null && !forwarded.isBlank()) {
-            var first = forwarded.split(",")[0].trim();
-            if (isIpLike(first)) {
-                return first;
+            // 客户端可伪造首段；取可信代理追加的末段，单层代理假设见 README
+            var parts = forwarded.split(",");
+            var last = parts[parts.length - 1].trim();
+            if (isIpLike(last)) {
+                return last;
             }
         }
         var realIp = request.getHeaders().getFirst("X-Real-IP");
