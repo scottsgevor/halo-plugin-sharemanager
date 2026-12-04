@@ -161,6 +161,8 @@ async function toggleEnabled(item: ShareLinkVo) {
     load()
   } catch (e: any) {
     Toast.error(e?.response?.data?.detail || e?.message || '操作失败')
+    // 失败时刷新列表，避免 VSwitch 视觉状态与服务端不一致
+    load()
   }
 }
 
