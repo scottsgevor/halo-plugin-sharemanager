@@ -252,14 +252,30 @@ public class ShareLinkService {
             .then(statsService.deleteStats(name));
     }
 
+    public record FingerprintMigrationResult(long scanned, long migrated, long failed) {
+    }
+
     /**
      * 将存量分享的无盐 SHA-256 指纹迁移为 HMAC 指纹（幂等，按 label 标记已迁移）。
      */
-    public Mono<Void> migrateLegacyFingerprints() {
+    public Mono<FingerprintMigrationResult> migrateLegacyFingerprints() {
         return client.listAll(ShareLink.class, new ListOptions(), Sort.unsorted())
             .filter(this::needsFingerprintMigration)
             .concatMap(this::migrateFingerprint)
-            .then();
+            .collectList()
+            .map(results -> new FingerprintMigrationResult(
+                results.size(),
+                results.stream().filter(Boolean.TRUE::equals).count(),
+                results.stream().filter(Boolean.FALSE::equals).count()))
+            .doOnNext(result -> {
+                if (result.failed() > 0) {
+                    log.warn("提取码指纹迁移完成：扫描 {} 条，迁移 {} 条，失败 {} 条",
+                        result.scanned(), result.migrated(), result.failed());
+                } else {
+                    log.info("提取码指纹迁移完成：扫描 {} 条，迁移 {} 条，失败 {} 条",
+                        result.scanned(), result.migrated(), result.failed());
+                }
+            });
     }
 
     private boolean needsFingerprintMigration(ShareLink link) {
@@ -270,7 +286,7 @@ public class ShareLinkService {
             || !"true".equals(labels.get(ShareManagerConstants.LABEL_FINGERPRINT_MIGRATED)));
     }
 
-    private Mono<Void> migrateFingerprint(ShareLink link) {
+    private Mono<Boolean> migrateFingerprint(ShareLink link) {
         var name = link.getMetadata().getName();
         return retryConflict(() -> client.fetch(ShareLink.class, name).flatMap(fresh -> {
                 var plain = tokenService.decryptPassword(fresh.getSpec().getPasswordEnc());
@@ -279,11 +295,11 @@ public class ShareLinkService {
                 return client.update(fresh);
             }))
             .doOnNext(updated -> log.info("已迁移提取码指纹: {}", name))
+            .thenReturn(true)
             .onErrorResume(e -> {
                 log.warn("迁移提取码指纹失败: {}", name, e);
-                return Mono.empty();
-            })
-            .then();
+                return Mono.just(false);
+            });
     }
 
     private static void markFingerprintMigrated(ShareLink link) {

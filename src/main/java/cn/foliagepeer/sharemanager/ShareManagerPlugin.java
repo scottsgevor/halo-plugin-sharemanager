@@ -6,8 +6,10 @@ import cn.foliagepeer.sharemanager.model.ShareStat;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import reactor.core.scheduler.Schedulers;
 import run.halo.app.extension.Scheme;
 import run.halo.app.extension.SchemeManager;
 import run.halo.app.extension.index.IndexSpecs;
@@ -47,8 +49,10 @@ public class ShareManagerPlugin extends BasePlugin {
         schemeManager.register(FileStat.class);
         shareSettingsService.init();
         rateLimiter.startCleanup();
-        shareLinkService.migrateLegacyFingerprints()
-            .subscribe(null, e -> log.warn("提取码指纹后台迁移失败", e));
+        // 延迟执行，避免插件刚启动时索引未就绪导致 listAll 空跑
+        Schedulers.parallel().schedule(() -> shareLinkService.migrateLegacyFingerprints()
+                .subscribe(result -> { }, e -> log.warn("提取码指纹后台迁移失败", e)),
+            30, TimeUnit.SECONDS);
     }
 
     @Override
