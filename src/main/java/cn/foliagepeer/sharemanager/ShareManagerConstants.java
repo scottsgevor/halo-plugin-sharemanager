@@ -14,6 +14,9 @@ public final class ShareManagerConstants {
 
     public static final String LABEL_SHARE = "sharemanager.foliagepeer.cn/share";
 
+    public static final String LABEL_FINGERPRINT_MIGRATED =
+        "sharemanager.foliagepeer.cn/fingerprint-migrated";
+
     public static final String DEFAULT_SHARE_PREFIX = "share";
 
     private ShareManagerConstants() {

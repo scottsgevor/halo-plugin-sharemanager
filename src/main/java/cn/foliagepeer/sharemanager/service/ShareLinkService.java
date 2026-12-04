@@ -1,5 +1,6 @@
 package cn.foliagepeer.sharemanager.service;
 
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.model.ShareStat;
 import cn.foliagepeer.sharemanager.util.FileNames;
@@ -7,6 +8,7 @@ import cn.foliagepeer.sharemanager.util.Ids;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -104,6 +106,9 @@ public class ShareLinkService {
                 spec.setExpiresAt(request.expiresAt());
                 spec.setEnabled(request.enabled() == null || request.enabled());
                 spec.setItems(new ArrayList<>());
+                if (passwordEnabled) {
+                    markFingerprintMigrated(link);
+                }
                 return client.create(link)
                     .flatMap(created -> statsService
                         .ensureStat(created.getMetadata().getName())
@@ -156,6 +161,7 @@ public class ShareLinkService {
                         if (plain != null) {
                             spec.setPasswordEnc(tokenService.encryptPassword(plain));
                             spec.setPasswordFingerprint(tokenService.fingerprint(plain));
+                            markFingerprintMigrated(link);
                         }
                         spec.setPasswordEnabled(true);
                     }
@@ -211,6 +217,48 @@ public class ShareLinkService {
             .flatMap(client::delete)
             .then(fileStorage.deleteShareDir(name))
             .then(statsService.deleteStats(name));
+    }
+
+    /**
+     * 将存量分享的无盐 SHA-256 指纹迁移为 HMAC 指纹（幂等，按 label 标记已迁移）。
+     */
+    public Mono<Void> migrateLegacyFingerprints() {
+        return client.listAll(ShareLink.class, new ListOptions(), Sort.unsorted())
+            .filter(this::needsFingerprintMigration)
+            .concatMap(this::migrateFingerprint)
+            .then();
+    }
+
+    private boolean needsFingerprintMigration(ShareLink link) {
+        var labels = link.getMetadata().getLabels();
+        return link.getSpec().isPasswordEnabled()
+            && link.getSpec().getPasswordEnc() != null
+            && (labels == null
+            || !"true".equals(labels.get(ShareManagerConstants.LABEL_FINGERPRINT_MIGRATED)));
+    }
+
+    private Mono<Void> migrateFingerprint(ShareLink link) {
+        var name = link.getMetadata().getName();
+        return retryConflict(() -> client.fetch(ShareLink.class, name).flatMap(fresh -> {
+                var plain = tokenService.decryptPassword(fresh.getSpec().getPasswordEnc());
+                fresh.getSpec().setPasswordFingerprint(tokenService.fingerprint(plain));
+                markFingerprintMigrated(fresh);
+                return client.update(fresh);
+            }))
+            .doOnNext(updated -> log.info("已迁移提取码指纹: {}", name))
+            .onErrorResume(e -> {
+                log.warn("迁移提取码指纹失败: {}", name, e);
+                return Mono.empty();
+            })
+            .then();
+    }
+
+    private static void markFingerprintMigrated(ShareLink link) {
+        var metadata = link.getMetadata();
+        var labels = metadata.getLabels() == null
+            ? new HashMap<String, String>() : metadata.getLabels();
+        labels.put(ShareManagerConstants.LABEL_FINGERPRINT_MIGRATED, "true");
+        metadata.setLabels(labels);
     }
 
     public Mono<ShareLink> findByName(String name) {
