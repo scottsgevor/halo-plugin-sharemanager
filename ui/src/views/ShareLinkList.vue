@@ -23,6 +23,7 @@ import ShareStatsModal from '@/components/ShareStatsModal.vue'
 import {
   deleteShareLink,
   getConfig,
+  getMyUiPermissions,
   getShareLink,
   listShareLinks,
   updateShareLink,
@@ -45,6 +46,7 @@ const page = ref(1)
 const size = ref(20)
 const keyword = ref('')
 const sharePrefix = ref('share')
+const canManage = ref(false)
 
 const formVisible = ref(false)
 const editingName = ref<string | null>(null)
@@ -80,6 +82,12 @@ async function ensureConfig() {
     applyConfig(await getConfig())
   } catch (e) {
     sharePrefix.value = 'share'
+  }
+  try {
+    const uiPermissions = await getMyUiPermissions()
+    canManage.value = uiPermissions.includes('plugin:sharemanager:share:manage')
+  } catch (e) {
+    canManage.value = false
   }
 }
 
@@ -194,7 +202,7 @@ load()
         </span>
         <VButton type="secondary" @click="openSettings">设置</VButton>
         <VButton :loading="loading" @click="load">刷新</VButton>
-        <VButton type="primary" @click="openCreate">新建分享</VButton>
+        <VButton v-if="canManage" type="primary" @click="openCreate">新建分享</VButton>
       </VSpace>
     </template>
   </VPageHeader>
@@ -219,11 +227,24 @@ load()
       </div>
       <VEmpty
         v-else-if="items.length === 0"
-        title="暂无分享"
-        message="点击右上角「新建分享」创建第一个分享链接"
+        :title="keyword.trim() ? '未找到匹配的分享' : '暂无分享'"
+        :message="
+          keyword.trim()
+            ? '换个关键词试试'
+            : '点击右上角「新建分享」创建第一个分享链接'
+        "
       >
         <div class="mt-4 flex justify-center">
-          <VButton type="primary" @click="openCreate">新建分享</VButton>
+          <VButton
+            v-if="keyword.trim()"
+            type="secondary"
+            @click="keyword = ''"
+          >
+            清除搜索
+          </VButton>
+          <VButton v-else-if="canManage" type="primary" @click="openCreate">
+            新建分享
+          </VButton>
         </div>
       </VEmpty>
 
@@ -272,16 +293,23 @@ load()
                 {{ item.enabled ? '启用中' : '已停用' }}
               </VTag>
               <VSwitch
+                v-if="canManage"
                 :model-value="item.enabled"
                 @update:model-value="toggleEnabled(item)"
               />
-              <VButton size="sm" @click="openEdit(item)">编辑</VButton>
+              <VButton v-if="canManage" size="sm" @click="openEdit(item)">
+                编辑
+              </VButton>
             </div>
           </template>
           <template #dropdownItems>
             <VDropdownItem @click="copyLink(item)">复制链接</VDropdownItem>
             <VDropdownItem @click="openStats(item)">统计</VDropdownItem>
-            <VDropdownItem type="danger" @click="confirmDelete(item)">
+            <VDropdownItem
+              v-if="canManage"
+              type="danger"
+              @click="confirmDelete(item)"
+            >
               删除
             </VDropdownItem>
           </template>
