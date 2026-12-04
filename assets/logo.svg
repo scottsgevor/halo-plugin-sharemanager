@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="linkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#0C4A6E" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+
+  <!-- 圆角背景 -->
+  <rect x="0" y="0" width="512" height="512" rx="116" fill="url(#bgGrad)"/>
+
+  <!-- 文件夹后盖 -->
+  <path d="M 96 160 A 28 28 0 0 1 124 132 L 204 132 C 218 132 226 138 235 148 L 252 166 L 388 166 A 28 28 0 0 1 416 194 L 416 340 L 96 340 Z"
+        fill="#FFFFFF" fill-opacity="0.72"/>
+
+  <!-- 文件夹主体 -->
+  <rect x="96" y="180" width="320" height="206" rx="28" fill="#FFFFFF" filter="url(#softShadow)"/>
+
+  <!-- 居中粗体分享链接图标 -->
+  <g transform="translate(244, 282) rotate(-45)"
+     stroke="url(#linkGrad)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M -24 -22 L -44 -22 A 22 22 0 0 0 -44 22 L -24 22"/>
+    <path d="M 24 -22 L 44 -22 A 22 22 0 0 1 44 22 L 24 22"/>
+    <line x1="-26" y1="0" x2="26" y2="0"/>
+  </g>
+
+  <!-- 右下角下载徽章 -->
+  <circle cx="394" cy="368" r="58" fill="#0284C7" stroke="#FFFFFF" stroke-width="12"/>
+  <g stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <line x1="394" y1="340" x2="394" y2="384"/>
+    <polyline points="376,368 394,386 412,368"/>
+    <line x1="372" y1="398" x2="416" y2="398"/>
+  </g>
+</svg>

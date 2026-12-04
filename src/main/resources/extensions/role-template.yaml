@@ -1,0 +1,62 @@
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: sharemanager-role-view
+  labels:
+    halo.run/role-template: "true"
+  annotations:
+    rbac.authorization.halo.run/module: "文件分享管理"
+    rbac.authorization.halo.run/display-name: "文件分享查看"
+    rbac.authorization.halo.run/ui-permissions: |
+      ["plugin:sharemanager:share:view"]
+rules:
+  - apiGroups: ["sharemanager.foliagepeer.cn"]
+    resources: ["sharelinks"]
+    verbs: ["get", "list"]
+  - apiGroups: ["console.api.sharemanager.foliagepeer.cn"]
+    resources: ["sharelinks", "sharelinks/stats", "config"]
+    verbs: ["get", "list"]
+---
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: sharemanager-role-manage
+  labels:
+    halo.run/role-template: "true"
+  annotations:
+    rbac.authorization.halo.run/dependencies: |
+      ["sharemanager-role-view"]
+    rbac.authorization.halo.run/module: "文件分享管理"
+    rbac.authorization.halo.run/display-name: "文件分享管理"
+    rbac.authorization.halo.run/ui-permissions: |
+      ["plugin:sharemanager:share:manage"]
+rules:
+  - apiGroups: ["sharemanager.foliagepeer.cn"]
+    resources: ["sharelinks"]
+    verbs: ["*"]
+  - apiGroups: ["console.api.sharemanager.foliagepeer.cn"]
+    resources:
+      - sharelinks
+      - sharelinks/upload
+      - sharelinks/unzip
+      - sharelinks/import
+      - sharelinks/items
+      - sharelinks/stats
+      - config
+    verbs: ["get", "list", "create", "update", "delete"]
+---
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: sharemanager-role-anonymous
+  labels:
+    halo.run/role-template: "true"
+    halo.run/hidden: "true"
+    rbac.authorization.halo.run/aggregate-to-anonymous: "true"
+rules:
+  - apiGroups: ["api.sharemanager.foliagepeer.cn"]
+    resources: ["verifications"]
+    verbs: ["create"]
+  - apiGroups: ["api.sharemanager.foliagepeer.cn"]
+    resources: ["sharelinks/files", "sharelinks/download"]
+    verbs: ["get"]

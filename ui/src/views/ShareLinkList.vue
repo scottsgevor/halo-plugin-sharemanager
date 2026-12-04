@@ -1,0 +1,308 @@
+<script lang="ts" setup>
+import { ref, watch } from 'vue'
+import {
+  Dialog,
+  IconLink,
+  Toast,
+  VButton,
+  VCard,
+  VDropdownItem,
+  VEmpty,
+  VEntity,
+  VEntityContainer,
+  VEntityField,
+  VLoading,
+  VPageHeader,
+  VPagination,
+  VSpace,
+  VSwitch,
+  VTag,
+} from '@halo-dev/components'
+import ShareLinkFormModal from '@/components/ShareLinkFormModal.vue'
+import ShareStatsModal from '@/components/ShareStatsModal.vue'
+import {
+  deleteShareLink,
+  getConfig,
+  getShareLink,
+  listShareLinks,
+  updateShareLink,
+} from '@/api'
+import type { ShareLinkVo } from '@/types'
+import {
+  buildShareUrl,
+  copyText,
+  expiryStatus,
+  formatBytes,
+  formatShareCopyText,
+} from '@/utils'
+
+const loading = ref(false)
+const initialized = ref(false)
+const items = ref<ShareLinkVo[]>([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const keyword = ref('')
+const sharePrefix = ref('share')
+
+const formVisible = ref(false)
+const editingName = ref<string | null>(null)
+const statsVisible = ref(false)
+const statsTarget = ref<ShareLinkVo | null>(null)
+const settingVisible = ref(false)
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+
+watch(keyword, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    page.value = 1
+    load()
+  }, 300)
+})
+
+async function ensureConfig() {
+  if (initialized.value) {
+    return
+  }
+  initialized.value = true
+  try {
+    const config = await getConfig()
+    sharePrefix.value = config.sharePrefix || 'share'
+  } catch (e) {
+    sharePrefix.value = 'share'
+  }
+}
+
+async function load() {
+  loading.value = true
+  try {
+    await ensureConfig()
+    const result = await listShareLinks({
+      page: page.value,
+      size: size.value,
+      keyword: keyword.value.trim() || undefined,
+    })
+    items.value = result.items || []
+    total.value = result.total || 0
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreate() {
+  editingName.value = null
+  formVisible.value = true
+}
+
+function openEdit(item: ShareLinkVo) {
+  editingName.value = item.name
+  formVisible.value = true
+}
+
+function openStats(item: ShareLinkVo) {
+  statsTarget.value = item
+  statsVisible.value = true
+}
+
+function openSettings() {
+  settingVisible.value = true
+}
+
+async function onSettingClose() {
+  settingVisible.value = false
+  try {
+    sharePrefix.value = (await getConfig()).sharePrefix || 'share'
+  } catch (e) {
+    // 保持当前值
+  }
+}
+
+async function copyLink(item: ShareLinkVo) {
+  const url = buildShareUrl(sharePrefix.value, item.slug)
+  if (await copyText(formatShareCopyText(item, url))) {
+    Toast.success('链接与分享信息已复制')
+  } else {
+    Toast.error('复制失败，请手动复制：' + url)
+  }
+}
+
+async function toggleEnabled(item: ShareLinkVo) {
+  try {
+    const detail = await getShareLink(item.name)
+    await updateShareLink(item.name, {
+      title: detail.title,
+      description: detail.description,
+      slug: detail.slug,
+      passwordEnabled: detail.passwordEnabled,
+      expiresAt: detail.expiresAt ?? null,
+      enabled: !detail.enabled,
+    })
+    Toast.success(detail.enabled ? '已停用分享' : '已启用分享')
+    load()
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || '操作失败')
+  }
+}
+
+function confirmDelete(item: ShareLinkVo) {
+  Dialog.warning({
+    title: '删除分享',
+    description: `确定要删除「${item.title}」吗？分享中的文件与统计数据将一并删除，且无法恢复。`,
+    confirmType: 'danger',
+    confirmText: '删除',
+    cancelText: '取消',
+    onConfirm: async () => {
+      try {
+        await deleteShareLink(item.name)
+        Toast.success('删除成功')
+        load()
+      } catch (e: any) {
+        Toast.error(e?.response?.data?.detail || e?.message || '删除失败')
+      }
+    },
+  })
+}
+
+function expiry(item: ShareLinkVo) {
+  return expiryStatus(item.expiresAt)
+}
+
+load()
+</script>
+
+<template>
+  <VPageHeader title="文件分享管理">
+    <template #icon>
+      <IconLink />
+    </template>
+    <template #actions>
+      <VSpace>
+        <span class="whitespace-nowrap text-sm text-gray-500">
+          当前访问前缀：/{{ sharePrefix }}/
+        </span>
+        <VButton type="secondary" @click="openSettings">设置</VButton>
+        <VButton :loading="loading" @click="load">刷新</VButton>
+        <VButton type="primary" @click="openCreate">新建分享</VButton>
+      </VSpace>
+    </template>
+  </VPageHeader>
+
+  <div class="m-0 md:m-4">
+    <VCard :body-class="['!p-0']">
+      <template #header>
+        <div class="flex w-full items-center justify-between gap-3 px-4 py-3">
+          <SearchInput
+            v-model="keyword"
+            class="w-full max-w-md"
+            placeholder="搜索分享标题…"
+          />
+          <span class="hidden shrink-0 text-sm text-gray-500 sm:block">
+            共 {{ total }} 个分享
+          </span>
+        </div>
+      </template>
+
+      <div v-if="loading" class="flex justify-center py-16">
+        <VLoading />
+      </div>
+      <VEmpty
+        v-else-if="items.length === 0"
+        title="暂无分享"
+        message="点击右上角「新建分享」创建第一个分享链接"
+      >
+        <div class="mt-4 flex justify-center">
+          <VButton type="primary" @click="openCreate">新建分享</VButton>
+        </div>
+      </VEmpty>
+
+      <VEntityContainer v-else>
+        <VEntity v-for="item in items" :key="item.name">
+          <template #start>
+            <VEntityField :title="item.title">
+              <template #description>
+                <span class="break-all text-gray-400">
+                  /{{ sharePrefix }}/{{ item.slug }}
+                </span>
+              </template>
+            </VEntityField>
+            <VEntityField title="提取码" :width="110">
+              <template #description>
+                <code
+                  v-if="item.passwordEnabled"
+                  class="rounded bg-gray-100 px-1.5 py-0.5 text-xs tracking-wider text-gray-700"
+                >
+                  {{ item.password || '****' }}
+                </code>
+                <span v-else class="text-gray-400">无</span>
+              </template>
+            </VEntityField>
+            <VEntityField title="有效期" :width="150">
+              <template #description>
+                <VTag v-if="expiry(item).danger" theme="danger">已过期</VTag>
+                <span v-else>{{ expiry(item).text }}</span>
+              </template>
+            </VEntityField>
+            <VEntityField title="内容" :width="150">
+              <template #description>
+                {{ item.itemCount }} 个文件 ·
+                {{ formatBytes(item.totalSize) }}
+              </template>
+            </VEntityField>
+            <VEntityField title="访问 / 下载" :width="110">
+              <template #description>
+                {{ item.accessCount }} / {{ item.downloadCount }}
+              </template>
+            </VEntityField>
+          </template>
+          <template #end>
+            <div class="flex items-center gap-3">
+              <VTag :theme="item.enabled ? 'primary' : 'default'">
+                {{ item.enabled ? '启用中' : '已停用' }}
+              </VTag>
+              <VSwitch
+                :model-value="item.enabled"
+                @update:model-value="toggleEnabled(item)"
+              />
+              <VButton size="sm" @click="openEdit(item)">编辑</VButton>
+            </div>
+          </template>
+          <template #dropdownItems>
+            <VDropdownItem @click="copyLink(item)">复制链接</VDropdownItem>
+            <VDropdownItem @click="openStats(item)">统计</VDropdownItem>
+            <VDropdownItem type="danger" @click="confirmDelete(item)">
+              删除
+            </VDropdownItem>
+          </template>
+        </VEntity>
+      </VEntityContainer>
+
+      <template #footer>
+        <div class="px-4 py-3">
+          <VPagination
+            v-model:page="page"
+            v-model:size="size"
+            :total="total"
+            :size-options="[10, 20, 50]"
+            @change="load"
+          />
+        </div>
+      </template>
+    </VCard>
+  </div>
+
+  <ShareLinkFormModal
+    v-model:visible="formVisible"
+    :share-name="editingName"
+    :share-prefix="sharePrefix"
+    @saved="load"
+  />
+  <ShareStatsModal v-model:visible="statsVisible" :share="statsTarget" />
+  <PluginDetailModal
+    v-if="settingVisible"
+    name="sharemanager"
+    @close="onSettingClose"
+  />
+</template>

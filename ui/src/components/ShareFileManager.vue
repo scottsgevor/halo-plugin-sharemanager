@@ -1,0 +1,249 @@
+<script lang="ts" setup>
+import { ref } from 'vue'
+import { Dialog, Toast, VButton, VSpace } from '@halo-dev/components'
+import { importAttachments, removeItem, uploadFiles, uploadZip } from '@/api'
+import type { AttachmentLike, ShareItem } from '@/types'
+import { formatBytes } from '@/utils'
+
+const props = defineProps<{
+  shareName: string
+  items: ShareItem[]
+}>()
+
+const emit = defineEmits<{
+  (e: 'refresh'): void
+}>()
+
+const uploading = ref(false)
+const progress = ref(0)
+const progressLabel = ref('')
+const attachmentVisible = ref(false)
+
+const fileInput = ref<HTMLInputElement>()
+const folderInput = ref<HTMLInputElement>()
+const zipInput = ref<HTMLInputElement>()
+
+function pickFiles() {
+  fileInput.value?.click()
+}
+
+function pickFolder() {
+  folderInput.value?.click()
+}
+
+function pickZip() {
+  zipInput.value?.click()
+}
+
+async function onFilesSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) {
+    return
+  }
+  await doUpload(files, files.map((file) => file.name))
+}
+
+async function onFolderSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files || [])
+  input.value = ''
+  if (!files.length) {
+    return
+  }
+  const paths = files.map((file) => (file as any).webkitRelativePath || file.name)
+  await doUpload(files, paths)
+}
+
+async function doUpload(files: File[], paths: string[]) {
+  uploading.value = true
+  progress.value = 0
+  progressLabel.value = `正在上传 ${files.length} 个文件…`
+  try {
+    await uploadFiles(props.shareName, files, paths, (percent) => {
+      progress.value = percent
+    })
+    Toast.success(`已上传 ${files.length} 个文件`)
+    emit('refresh')
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || '上传失败')
+  } finally {
+    uploading.value = false
+    progress.value = 0
+    progressLabel.value = ''
+  }
+}
+
+async function onZipSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) {
+    return
+  }
+  uploading.value = true
+  progress.value = 0
+  progressLabel.value = `正在上传并解压 ${file.name}…`
+  try {
+    await uploadZip(props.shareName, file, (percent) => {
+      progress.value = percent
+    })
+    Toast.success('ZIP 已解压导入')
+    emit('refresh')
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || 'ZIP 导入失败')
+  } finally {
+    uploading.value = false
+    progress.value = 0
+    progressLabel.value = ''
+  }
+}
+
+/**
+ * Halo 的 AttachmentLike 可能是完整 Attachment 对象（metadata.name）、
+ * 简易对象或 URL 字符串，需要统一解析出附件资源名。
+ */
+function attachmentName(like: AttachmentLike): string | undefined {
+  if (typeof like === 'string') {
+    return undefined
+  }
+  const candidate = like as { metadata?: { name?: string }; name?: string }
+  return candidate.metadata?.name ?? candidate.name
+}
+
+async function onAttachmentSelect(attachments: AttachmentLike[]) {
+  const names = Array.from(
+    new Set(
+      (attachments || [])
+        .map((attachment) => attachmentName(attachment))
+        .filter((name): name is string => !!name),
+    ),
+  )
+  if (!names.length) {
+    Toast.warning('所选内容无法作为附件导入，请从附件库中选择已有附件')
+    return
+  }
+  uploading.value = true
+  progressLabel.value = `正在导入 ${names.length} 个附件…`
+  try {
+    await importAttachments(props.shareName, names)
+    Toast.success('附件已导入')
+    emit('refresh')
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || '附件导入失败')
+  } finally {
+    uploading.value = false
+    progressLabel.value = ''
+  }
+}
+
+function confirmRemove(item: ShareItem) {
+  Dialog.warning({
+    title: '删除文件',
+    description: `确定从分享中移除「${item.path}」吗？`,
+    confirmType: 'danger',
+    confirmText: '删除',
+    cancelText: '取消',
+    onConfirm: async () => {
+      try {
+        await removeItem(props.shareName, item.id)
+        Toast.success('已删除')
+        emit('refresh')
+      } catch (e: any) {
+        Toast.error(e?.response?.data?.detail || e?.message || '删除失败')
+      }
+    },
+  })
+}
+</script>
+
+<template>
+  <div class="space-y-3">
+    <div class="flex items-center justify-between gap-3">
+      <VSpace>
+        <VButton size="sm" :disabled="uploading" @click="pickFiles">
+          上传文件
+        </VButton>
+        <VButton size="sm" :disabled="uploading" @click="pickFolder">
+          上传文件夹
+        </VButton>
+        <VButton size="sm" :disabled="uploading" @click="pickZip">
+          上传 ZIP（解压）
+        </VButton>
+        <VButton size="sm" :disabled="uploading" @click="attachmentVisible = true">
+          从附件库导入
+        </VButton>
+      </VSpace>
+      <span class="shrink-0 text-xs text-gray-400">
+        共 {{ items.length }} 个文件
+      </span>
+    </div>
+
+    <input
+      ref="fileInput"
+      type="file"
+      multiple
+      style="display: none"
+      @change="onFilesSelected"
+    />
+    <input
+      ref="folderInput"
+      type="file"
+      multiple
+      webkitdirectory
+      style="display: none"
+      @change="onFolderSelected"
+    />
+    <input
+      ref="zipInput"
+      type="file"
+      accept=".zip"
+      style="display: none"
+      @change="onZipSelected"
+    />
+
+    <div v-if="uploading" class="flex items-center gap-3 text-xs text-gray-500">
+      <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100">
+        <div
+          class="h-full rounded-full bg-blue-500 transition-all"
+          :style="{ width: progress + '%' }"
+        ></div>
+      </div>
+      <span class="shrink-0">{{ progressLabel }} {{ progress }}%</span>
+    </div>
+
+    <div
+      v-if="items.length === 0"
+      class="rounded-lg border border-dashed border-gray-200 py-6 text-center text-sm text-gray-400"
+    >
+      还没有文件，使用上方按钮添加
+    </div>
+    <div v-else class="max-h-64 overflow-y-auto rounded-lg border">
+      <div
+        v-for="item in items"
+        :key="item.id"
+        class="flex items-center gap-3 border-b px-3 py-2 text-sm last:border-b-0 hover:bg-gray-50"
+      >
+        <span class="min-w-0 flex-1 break-all" :title="item.path">
+          {{ item.path }}
+        </span>
+        <span class="shrink-0 text-xs text-gray-400">
+          {{ formatBytes(item.size) }}
+        </span>
+        <button
+          type="button"
+          class="shrink-0 text-xs text-red-600 hover:text-red-700"
+          @click="confirmRemove(item)"
+        >
+          移除
+        </button>
+      </div>
+    </div>
+
+    <AttachmentSelectorModal
+      v-model:visible="attachmentVisible"
+      @select="onAttachmentSelect"
+    />
+  </div>
+</template>

@@ -1,0 +1,15 @@
+apiVersion: v1alpha1
+kind: Setting
+metadata:
+  name: sharemanager-settings
+spec:
+  forms:
+    - group: basic
+      label: 基础设置
+      formSchema:
+        - $formkit: text
+          name: sharePrefix
+          label: 分享链接前缀
+          value: share
+          validation: "matches:/^[a-zA-Z0-9_-]+(\\/[a-zA-Z0-9_-]+)*$/|length:1,100"
+          help: "分享页访问路径前缀，如 share 或 public/share（仅允许字母、数字、-、_ 和 /）。修改后立即生效，旧前缀下的链接将失效。系统保留前缀（console、api、login 等）不可使用。"

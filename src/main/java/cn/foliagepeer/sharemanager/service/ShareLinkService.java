@@ -1,0 +1,354 @@
+package cn.foliagepeer.sharemanager.service;
+
+import cn.foliagepeer.sharemanager.model.ShareLink;
+import cn.foliagepeer.sharemanager.model.ShareStat;
+import cn.foliagepeer.sharemanager.util.FileNames;
+import cn.foliagepeer.sharemanager.util.Ids;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import reactor.util.retry.Retry;
+import run.halo.app.extension.ListOptions;
+import run.halo.app.extension.Metadata;
+import run.halo.app.extension.ReactiveExtensionClient;
+import run.halo.app.extension.index.query.Queries;
+
+@Slf4j
+@Service
+public class ShareLinkService {
+
+    private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{2,64}$");
+
+    private static final Pattern PASSWORD_PATTERN = Pattern.compile("^[a-zA-Z0-9]{4,8}$");
+
+    private final ReactiveExtensionClient client;
+
+    private final ShareTokenService tokenService;
+
+    private final ShareStatsService statsService;
+
+    private final ShareFileStorage fileStorage;
+
+    private final Semaphore slugLock = new Semaphore(1);
+
+    public ShareLinkService(ReactiveExtensionClient client,
+        ShareTokenService tokenService,
+        ShareStatsService statsService,
+        ShareFileStorage fileStorage) {
+        this.client = client;
+        this.tokenService = tokenService;
+        this.statsService = statsService;
+        this.fileStorage = fileStorage;
+    }
+
+    public record CreateRequest(String title, String description, Boolean passwordEnabled,
+                                String password, Instant expiresAt, Boolean enabled,
+                                String slug) {
+    }
+
+    public record UpdateRequest(String title, String description, Boolean passwordEnabled,
+                                String password, Instant expiresAt, Boolean enabled,
+                                String slug) {
+    }
+
+    public Mono<ShareLink> create(CreateRequest request) {
+        return withSlugLock(() -> {
+            var title = normalizeTitle(request.title());
+            if (title == null) {
+                return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "标题不能为空且不超过 200 字符"));
+            }
+            boolean passwordEnabled = Boolean.TRUE.equals(request.passwordEnabled());
+            String plainPassword = null;
+            if (passwordEnabled) {
+                plainPassword = StringUtils.hasText(request.password())
+                    ? request.password().trim() : tokenService.generatePassword();
+                if (!PASSWORD_PATTERN.matcher(plainPassword).matches()) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "提取码需为 4-8 位字母或数字"));
+                }
+            }
+            var finalPlain = plainPassword;
+            Mono<String> slugMono =
+                StringUtils.hasText(request.slug()) && !request.slug().isBlank()
+                    ? validateAndCheckSlug(request.slug().trim(), null)
+                    : generateUniqueSlug();
+            return slugMono.flatMap(slug -> {
+                var link = new ShareLink();
+                var metadata = new Metadata();
+                metadata.setName(Ids.randomId(8));
+                link.setMetadata(metadata);
+                var spec = link.getSpec();
+                spec.setTitle(title);
+                spec.setDescription(request.description());
+                spec.setSlug(slug);
+                spec.setPasswordEnabled(passwordEnabled);
+                if (passwordEnabled) {
+                    spec.setPasswordEnc(tokenService.encryptPassword(finalPlain));
+                    spec.setPasswordFingerprint(tokenService.fingerprint(finalPlain));
+                }
+                spec.setExpiresAt(request.expiresAt());
+                spec.setEnabled(request.enabled() == null || request.enabled());
+                spec.setItems(new ArrayList<>());
+                return client.create(link)
+                    .flatMap(created -> statsService
+                        .ensureStat(created.getMetadata().getName())
+                        .thenReturn(created));
+            });
+        });
+    }
+
+    public Mono<ShareLink> updateAttributes(String name, UpdateRequest request) {
+        return withSlugLock(() -> retryConflict(() -> findByName(name).flatMap(link -> {
+            var spec = link.getSpec();
+            if (request.title() != null) {
+                var title = normalizeTitle(request.title());
+                if (title == null) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "标题不能为空且不超过 200 字符"));
+                }
+                spec.setTitle(title);
+            }
+            spec.setDescription(request.description());
+            spec.setExpiresAt(request.expiresAt());
+            if (request.enabled() != null) {
+                spec.setEnabled(request.enabled());
+            }
+            Mono<String> slugMono = Mono.just(spec.getSlug());
+            if (StringUtils.hasText(request.slug())
+                && !request.slug().trim().equals(spec.getSlug())) {
+                slugMono = validateAndCheckSlug(request.slug().trim(), name);
+            }
+            return slugMono.flatMap(slug -> {
+                spec.setSlug(slug);
+                if (request.passwordEnabled() != null) {
+                    if (!request.passwordEnabled()) {
+                        spec.setPasswordEnabled(false);
+                        spec.setPasswordEnc(null);
+                        spec.setPasswordFingerprint(null);
+                    } else {
+                        String plain = null;
+                        if (StringUtils.hasText(request.password())) {
+                            plain = request.password().trim();
+                            if (!PASSWORD_PATTERN.matcher(plain).matches()) {
+                                return Mono.<ShareLink>error(
+                                    new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                        "提取码需为 4-8 位字母或数字"));
+                            }
+                        } else if (!spec.isPasswordEnabled()
+                            || spec.getPasswordEnc() == null) {
+                            plain = tokenService.generatePassword();
+                        }
+                        if (plain != null) {
+                            spec.setPasswordEnc(tokenService.encryptPassword(plain));
+                            spec.setPasswordFingerprint(tokenService.fingerprint(plain));
+                        }
+                        spec.setPasswordEnabled(true);
+                    }
+                }
+                return client.update(link);
+            });
+        })));
+    }
+
+    public Mono<ShareLink> appendItems(String name, List<ShareLink.Item> newItems) {
+        if (newItems == null || newItems.isEmpty()) {
+            return findByName(name);
+        }
+        return retryConflict(() -> findByName(name).flatMap(link -> {
+            var items = new ArrayList<>(link.getSpec().getItems() == null
+                ? List.<ShareLink.Item>of() : link.getSpec().getItems());
+            var paths = new HashSet<String>();
+            for (var item : items) {
+                paths.add(item.getPath());
+            }
+            for (var item : newItems) {
+                item.setPath(FileNames.uniquePath(item.getPath(), paths));
+                paths.add(item.getPath());
+                items.add(item);
+            }
+            link.getSpec().setItems(items);
+            return client.update(link);
+        }));
+    }
+
+    public Mono<ShareLink> removeItem(String name, String itemId) {
+        return retryConflict(() -> findByName(name).flatMap(link -> {
+            var items = new ArrayList<>(link.getSpec().getItems() == null
+                ? List.<ShareLink.Item>of() : link.getSpec().getItems());
+            var removed = items.removeIf(item -> itemId.equals(item.getId()));
+            if (!removed) {
+                return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "文件不存在"));
+            }
+            link.getSpec().setItems(items);
+            return client.update(link);
+        })).flatMap(updated -> fileStorage.deleteItemFile(name, itemId)
+            .then(statsService.deleteFileStat(name, itemId))
+            .onErrorResume(e -> {
+                log.warn("清理文件统计失败: {}-{}", name, itemId, e);
+                return Mono.empty();
+            })
+            .thenReturn(updated));
+    }
+
+    public Mono<Void> delete(String name) {
+        return findByName(name)
+            .flatMap(client::delete)
+            .then(fileStorage.deleteShareDir(name))
+            .then(statsService.deleteStats(name));
+    }
+
+    public Mono<ShareLink> findByName(String name) {
+        return client.fetch(ShareLink.class, name)
+            .switchIfEmpty(Mono.error(
+                new ResponseStatusException(HttpStatus.NOT_FOUND, "分享不存在")));
+    }
+
+    public Mono<ShareLink> findBySlug(String slug) {
+        if (slug == null || slug.isBlank()) {
+            return Mono.empty();
+        }
+        var options = ListOptions.builder()
+            .fieldQuery(Queries.equal("spec.slug", slug))
+            .build();
+        return client.listAll(ShareLink.class, options, Sort.unsorted()).next();
+    }
+
+    public static void assertAvailable(ShareLink link) {
+        if (link == null || !link.getSpec().isEnabled()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "分享不存在");
+        }
+        var expiresAt = link.getSpec().getExpiresAt();
+        if (expiresAt != null && !Instant.now().isBefore(expiresAt)) {
+            throw new ResponseStatusException(HttpStatus.GONE, "分享已过期");
+        }
+    }
+
+    public void authorize(ShareLink link, String token) {
+        if (!link.getSpec().isPasswordEnabled()) {
+            return;
+        }
+        var payload = tokenService.parseToken(token)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                "访问令牌无效，请先输入提取码"));
+        if (!Objects.equals(link.getMetadata().getName(), payload.shareName())
+            || !Objects.equals(link.getSpec().getPasswordFingerprint(),
+            payload.passwordFingerprint())) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
+                "访问令牌无效，请重新输入提取码");
+        }
+    }
+
+    public String issueToken(ShareLink link) {
+        return tokenService.issueToken(link.getMetadata().getName(),
+            link.getSpec().getPasswordFingerprint());
+    }
+
+    public boolean verifyPassword(ShareLink link, String plainPassword) {
+        if (!link.getSpec().isPasswordEnabled()) {
+            return true;
+        }
+        var enc = link.getSpec().getPasswordEnc();
+        if (enc == null || plainPassword == null) {
+            return false;
+        }
+        try {
+            return java.security.MessageDigest.isEqual(
+                tokenService.decryptPassword(enc).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                plainPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            log.warn("校验提取码失败", e);
+            return false;
+        }
+    }
+
+    public String decryptPasswordForAdmin(ShareLink link) {
+        if (!link.getSpec().isPasswordEnabled() || link.getSpec().getPasswordEnc() == null) {
+            return null;
+        }
+        try {
+            return tokenService.decryptPassword(link.getSpec().getPasswordEnc());
+        } catch (Exception e) {
+            log.warn("解密提取码失败: {}", link.getMetadata().getName(), e);
+            return null;
+        }
+    }
+
+    private Mono<String> validateAndCheckSlug(String slug, String excludeName) {
+        if (!SLUG_PATTERN.matcher(slug).matches()) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "链接标识需为 2-64 位字母、数字、- 或 _"));
+        }
+        return findBySlug(slug)
+            .filter(existing -> excludeName == null
+                || !excludeName.equals(existing.getMetadata().getName()))
+            .hasElement()
+            .flatMap(conflict -> conflict
+                ? Mono.error(new ResponseStatusException(HttpStatus.CONFLICT,
+                    "链接标识已被使用"))
+                : Mono.just(slug));
+    }
+
+    private Mono<String> generateUniqueSlug() {
+        return generateUniqueSlug(0);
+    }
+
+    private Mono<String> generateUniqueSlug(int attempt) {
+        if (attempt >= 10) {
+            return Mono.error(new IllegalStateException("无法生成唯一链接标识"));
+        }
+        var candidate = Ids.randomId(8);
+        return findBySlug(candidate).hasElement()
+            .flatMap(exists -> exists ? generateUniqueSlug(attempt + 1)
+                : Mono.just(candidate));
+    }
+
+    private <T> Mono<T> withSlugLock(Supplier<Mono<T>> action) {
+        return Mono.usingWhen(
+            Mono.fromCallable(() -> {
+                slugLock.acquire();
+                return Boolean.TRUE;
+            }).subscribeOn(Schedulers.boundedElastic()),
+            ignored -> action.get(),
+            ignored -> Mono.fromRunnable(slugLock::release));
+    }
+
+    private <T> Mono<T> retryConflict(Supplier<Mono<T>> action) {
+        return Mono.defer(action)
+            .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
+                .filter(this::isConflict)
+                .doBeforeRetry(signal ->
+                    log.warn("乐观锁冲突，准备重试: {}", signal.failure().getMessage())));
+    }
+
+    private boolean isConflict(Throwable throwable) {
+        var simpleName = throwable.getClass().getSimpleName();
+        return simpleName.contains("Optimistic") || simpleName.contains("Conflict");
+    }
+
+    private static String normalizeTitle(String title) {
+        if (title == null) {
+            return null;
+        }
+        var trimmed = title.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 200) {
+            return null;
+        }
+        return trimmed;
+    }
+}

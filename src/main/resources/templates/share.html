@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="https://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <title th:text="${error} ? '分享不可用' : ${shareTitle} + ' - 文件分享'">文件分享</title>
+  <style>
+    :root {
+      --bg: #f4f6fb;
+      --card: #ffffff;
+      --text: #1f2430;
+      --muted: #6b7280;
+      --primary: #3b82f6;
+      --primary-dark: #2563eb;
+      --border: #e5e7eb;
+      --danger: #dc2626;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(160deg, #eef4ff 0%, var(--bg) 45%, #f7f9fc 100%);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 48px 16px;
+    }
+    .wrap { width: 100%; max-width: 720px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 12px 40px rgba(31, 36, 48, 0.08);
+    }
+    h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.35; word-break: break-word; }
+    .desc { margin: 0 0 8px; color: var(--muted); font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+    header { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 20px; }
+    header .sub { color: var(--muted); font-size: 13px; }
+    .unlock { display: flex; flex-direction: column; gap: 12px; max-width: 360px; }
+    .unlock .hint { margin: 0; color: var(--muted); font-size: 14px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 12px 14px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 16px;
+      letter-spacing: 2px;
+      outline: none;
+      transition: border-color .15s;
+    }
+    input[type="text"]:focus { border-color: var(--primary); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 11px 20px;
+      border: none;
+      border-radius: 10px;
+      background: var(--primary);
+      color: #fff;
+      font-size: 15px;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background .15s;
+      width: fit-content;
+    }
+    .btn:hover { background: var(--primary-dark); }
+    .btn.ghost { background: transparent; color: var(--primary); padding: 8px 0; }
+    .msg { margin: 0; font-size: 13px; color: var(--danger); min-height: 18px; }
+    .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+    .count { color: var(--muted); font-size: 13px; }
+    .files { display: flex; flex-direction: column; gap: 6px; }
+    .group { display: flex; flex-direction: column; gap: 6px; }
+    details { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; }
+    details > summary {
+      cursor: pointer;
+      padding: 8px 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-all;
+    }
+    details[open] > summary { border-bottom: 1px dashed var(--border); margin-bottom: 4px; }
+    .file {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    .file:hover { background: #f3f6fc; }
+    .file .name { flex: 1; word-break: break-all; }
+    .file .size { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .file .dl {
+      color: var(--primary);
+      text-decoration: none;
+      font-size: 13px;
+      white-space: nowrap;
+      border: 1px solid #bfdbfe;
+      padding: 4px 12px;
+      border-radius: 999px;
+    }
+    .file .dl:hover { background: #eff6ff; }
+    .loading, .empty { color: var(--muted); font-size: 14px; padding: 16px 0; text-align: center; }
+    .error { text-align: center; }
+    .error .icon {
+      width: 56px; height: 56px; margin: 8px auto 16px;
+      border-radius: 50%; background: #fef2f2; color: var(--danger);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px; font-weight: 700;
+    }
+    .error p { color: var(--muted); font-size: 14px; margin: 8px 0 20px; }
+    body.locked #files-view { display: none; }
+    body.unlocked #unlock-form { display: none; }
+    @media (max-width: 480px) {
+      body { padding: 20px 12px; }
+      .card { padding: 22px; }
+      h1 { font-size: 20px; }
+    }
+  </style>
+</head>
+<body th:class="${error} ? 'error-page' : (${unlocked} ? 'unlocked' : 'locked')"
+      th:attr="data-slug=${slug},data-title=${shareTitle},data-expires=${expiresAt},data-has-password=${hasPassword},data-password=${password},data-token=${token},data-api=${apiBase}">
+<main class="wrap">
+  <section class="card error" th:if="${error}">
+    <div class="icon">!</div>
+    <h1 th:text="${status == 410} ? '分享已过期' : (${status == 404} ? '分享不存在' : '分享不可用')">分享不可用</h1>
+    <p th:text="${message}">该分享链接已失效</p>
+    <a class="btn" href="/">返回首页</a>
+  </section>
+
+  <section class="card" th:unless="${error}">
+    <header>
+      <h1 th:text="${shareTitle}">分享标题</h1>
+      <p class="desc" th:if="${shareDescription != null and !shareDescription.isEmpty()}"
+         th:text="${shareDescription}"></p>
+      <div class="sub">文件分享</div>
+    </header>
+
+    <form id="unlock-form" class="unlock">
+      <p class="hint">此分享需要提取码，请输入后查看文件</p>
+      <input id="password" type="text" maxlength="8" autocomplete="off"
+             placeholder="请输入提取码" required/>
+      <button type="submit" class="btn" id="unlock-btn">提取文件</button>
+      <p class="msg" id="unlock-msg"></p>
+    </form>
+
+    <div id="files-view">
+      <div class="toolbar">
+        <button type="button" class="btn" id="zip-btn">打包下载全部</button>
+        <button type="button" class="btn ghost" id="copy-link">复制分享链接</button>
+        <span class="count" id="count"></span>
+      </div>
+      <div class="files" id="files">
+        <div class="loading">正在加载文件列表…</div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var body = document.body;
+  var slug = body.getAttribute('data-slug') || '';
+  var shareTitle = body.getAttribute('data-title') || '';
+  var shareExpiresAt = body.getAttribute('data-expires') || '';
+  var hasPassword = body.getAttribute('data-has-password') === 'true';
+  var apiBase = body.getAttribute('data-api') || '';
+  var storageKey = 'sharemanager-token-' + slug;
+  var passwordKey = 'sharemanager-password-' + slug;
+  var token = body.getAttribute('data-token') || '';
+  var initialPassword = body.getAttribute('data-password') || '';
+
+  // 解锁态渲染时服务端已附带提取码：存入 sessionStorage，供刷新/复制使用
+  if (initialPassword) {
+    try { sessionStorage.setItem(passwordKey, initialPassword); } catch (e) { /* ignore */ }
+  }
+
+  function stripTokenFromUrl() {
+    if (!location.search) return;
+    var params = new URLSearchParams(location.search);
+    if (!params.has('token')) return;
+    params.delete('token');
+    var qs = params.toString();
+    if (window.history && history.replaceState) {
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : ''));
+    }
+  }
+
+  // 地址栏中的 token：有效的先存入 sessionStorage，然后立即从地址栏抹掉
+  (function normalizeUrlToken() {
+    if (!location.search) return;
+    var urlToken = new URLSearchParams(location.search).get('token');
+    if (!urlToken) return;
+    if (token) {
+      try { sessionStorage.setItem(storageKey, token); } catch (e) { /* ignore */ }
+    }
+    stripTokenFromUrl();
+  })();
+
+  var filesEl = document.getElementById('files');
+  var countEl = document.getElementById('count');
+  var unlockForm = document.getElementById('unlock-form');
+  var unlockMsg = document.getElementById('unlock-msg');
+  var zipBtn = document.getElementById('zip-btn');
+  var copyLinkBtn = document.getElementById('copy-link');
+
+  if (body.classList.contains('error-page') || !slug) {
+    return;
+  }
+
+  function buildUrl(path, t) {
+    var url = apiBase + path;
+    if (!t) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(t);
+  }
+
+  function fmtSize(bytes) {
+    if (bytes === null || bytes === undefined || isNaN(bytes)) return '';
+    if (bytes < 1024) return bytes + ' B';
+    var units = ['KB', 'MB', 'GB', 'TB'];
+    var value = bytes;
+    var unit = '';
+    for (var i = 0; i < units.length; i++) {
+      value = value / 1024;
+      unit = units[i];
+      if (value < 1024) break;
+    }
+    return value.toFixed(value >= 100 ? 0 : 1) + ' ' + unit;
+  }
+
+  async function fetchFiles(t) {
+    var resp = await fetch(buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/files', t), {
+      headers: { 'Accept': 'application/json' }
+    });
+    if (!resp.ok) {
+      var message = '加载失败';
+      try {
+        var data = await resp.json();
+        message = data.detail || data.message || message;
+      } catch (e) { /* ignore */ }
+      var error = new Error(message);
+      error.status = resp.status;
+      throw error;
+    }
+    return resp.json();
+  }
+
+  function fileRow(file) {
+    var row = document.createElement('div');
+    row.className = 'file';
+    var name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = file.name;
+    name.title = file.path || file.name;
+    var size = document.createElement('span');
+    size.className = 'size';
+    size.textContent = fmtSize(file.size);
+    var link = document.createElement('a');
+    link.className = 'dl';
+    link.textContent = '下载';
+    link.href = buildUrl('/sharelinks/' + encodeURIComponent(slug) +
+      '/download?itemId=' + encodeURIComponent(file.id), token);
+    row.appendChild(name);
+    row.appendChild(size);
+    row.appendChild(link);
+    return row;
+  }
+
+  function renderFiles(data) {
+    var items = (data && data.items) || [];
+    filesEl.textContent = '';
+    if (!items.length) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '分享中暂无文件';
+      filesEl.appendChild(empty);
+      countEl.textContent = '';
+      return;
+    }
+    var groups = {};
+    var order = [];
+    items.forEach(function (item) {
+      var path = item.path || item.id;
+      var slash = path.lastIndexOf('/');
+      var dir = slash >= 0 ? path.substring(0, slash) : '';
+      var name = slash >= 0 ? path.substring(slash + 1) : path;
+      if (!groups[dir]) {
+        groups[dir] = [];
+        order.push(dir);
+      }
+      groups[dir].push({ id: item.id, path: path, name: name, size: item.size });
+    });
+    order.sort(function (a, b) {
+      if (a === '') return -1;
+      if (b === '') return 1;
+      return a.localeCompare(b);
+    });
+    order.forEach(function (dir) {
+      var list = groups[dir];
+      if (dir) {
+        var details = document.createElement('details');
+        details.open = true;
+        var summary = document.createElement('summary');
+        summary.textContent = dir + '/';
+        details.appendChild(summary);
+        list.forEach(function (file) { details.appendChild(fileRow(file)); });
+        var group = document.createElement('div');
+        group.className = 'group';
+        group.appendChild(details);
+        filesEl.appendChild(group);
+      } else {
+        list.forEach(function (file) { filesEl.appendChild(fileRow(file)); });
+      }
+    });
+    countEl.textContent = items.length + ' 个文件';
+  }
+
+  function unlockView(newToken) {
+    token = newToken || '';
+    if (token) {
+      try { sessionStorage.setItem(storageKey, token); } catch (e) { /* ignore */ }
+    }
+    body.classList.remove('locked');
+    body.classList.add('unlocked');
+    body.setAttribute('data-token', token);
+    stripTokenFromUrl();
+  }
+
+  function lockView() {
+    token = '';
+    try { sessionStorage.removeItem(storageKey); } catch (e) { /* ignore */ }
+    try { sessionStorage.removeItem(passwordKey); } catch (e) { /* ignore */ }
+    body.classList.remove('unlocked');
+    body.classList.add('locked');
+    body.removeAttribute('data-token');
+    if (window.history && history.replaceState) {
+      history.replaceState(null, '', location.pathname);
+    }
+  }
+
+  async function loadAndRender(t) {
+    var data = await fetchFiles(t);
+    renderFiles(data);
+  }
+
+  if (body.classList.contains('unlocked')) {
+    loadAndRender(token).catch(function (error) {
+      if (error.status === 401 || error.status === 403) {
+        lockView();
+      } else {
+        filesEl.textContent = '';
+        var div = document.createElement('div');
+        div.className = 'empty';
+        div.textContent = error.message || '加载失败';
+        filesEl.appendChild(div);
+      }
+    });
+  } else {
+    // 锁定态：尝试用 sessionStorage 中已有令牌免刷新解锁
+    var stored = '';
+    try { stored = sessionStorage.getItem(storageKey) || ''; } catch (e) { /* ignore */ }
+    if (stored) {
+      unlockView(stored);
+      loadAndRender(stored).catch(function (error) {
+        if (error.status === 401 || error.status === 403) {
+          lockView();
+        } else {
+          lockView();
+          filesEl.textContent = '';
+          var div = document.createElement('div');
+          div.className = 'empty';
+          div.textContent = error.message || '加载失败';
+          filesEl.appendChild(div);
+        }
+      });
+    }
+  }
+
+  if (unlockForm) {
+    unlockForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      var input = document.getElementById('password');
+      var button = document.getElementById('unlock-btn');
+      var password = (input.value || '').trim();
+      if (!password) {
+        unlockMsg.textContent = '请输入提取码';
+        return;
+      }
+      button.disabled = true;
+      unlockMsg.textContent = '';
+      try {
+        var resp = await fetch(apiBase + '/verifications', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ slug: slug, password: password })
+        });
+        if (!resp.ok) {
+          var data = null;
+          try { data = await resp.json(); } catch (e) { /* ignore */ }
+          unlockMsg.textContent = resp.status === 429
+            ? '尝试次数过多，请稍后再试'
+            : ((data && (data.detail || data.message)) || '提取码错误');
+          return;
+        }
+        var result = await resp.json();
+        try { sessionStorage.setItem(passwordKey, password); } catch (e) { /* ignore */ }
+        unlockView(result.token || '');
+        try {
+          await loadAndRender(result.token || '');
+        } catch (renderError) {
+          if (renderError.status === 401 || renderError.status === 403) {
+            lockView();
+          }
+          throw renderError;
+        }
+      } catch (e) {
+        unlockMsg.textContent = '网络异常，请稍后重试';
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  if (zipBtn) {
+    zipBtn.addEventListener('click', function () {
+      window.location.href = buildUrl(
+        '/sharelinks/' + encodeURIComponent(slug) + '/download', token);
+    });
+  }
+
+  // 与 ui/src/utils.ts 的 formatShareCopyText 保持完全一致的复制格式，改动时需同步
+  function expiryText(iso) {
+    if (!iso) return '永久有效';
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return '永久有效';
+    if (date.getTime() <= Date.now()) return '已过期';
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function formatShareCopyText(url) {
+    var password = '';
+    try { password = sessionStorage.getItem(passwordKey) || ''; } catch (e) { /* ignore */ }
+    return [
+      '链接：' + url,
+      '分享标题：' + shareTitle,
+      '有效期限：' + expiryText(shareExpiresAt),
+      '提取码：' + (hasPassword ? (password || '****') : '无')
+    ].join('\n');
+  }
+
+  async function copyCleanShareUrl() {
+    var text = formatShareCopyText(location.origin + location.pathname);
+    var ok = false;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (e) { /* fallback below */ }
+    if (!ok) {
+      try {
+        var textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch (e) {
+        ok = false;
+      }
+    }
+    return ok;
+  }
+
+  if (copyLinkBtn) {
+    copyLinkBtn.addEventListener('click', async function () {
+      var ok = await copyCleanShareUrl();
+      copyLinkBtn.textContent = ok ? '已复制' : '复制失败';
+      setTimeout(function () {
+        copyLinkBtn.textContent = '复制分享链接';
+      }, 1500);
+    });
+  }
+})();
+</script>
+</body>
+</html>

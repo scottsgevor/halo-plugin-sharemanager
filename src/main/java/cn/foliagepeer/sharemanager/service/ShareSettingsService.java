@@ -1,0 +1,114 @@
+package cn.foliagepeer.sharemanager.service;
+
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+import org.springframework.web.util.pattern.PathPattern;
+import org.springframework.web.util.pattern.PathPatternParser;
+import reactor.core.publisher.Mono;
+import run.halo.app.plugin.PluginConfigUpdatedEvent;
+import run.halo.app.plugin.ReactiveSettingFetcher;
+
+/**
+ * 分享前缀设置：校验、缓存与热刷新。
+ */
+@Slf4j
+@Component
+public class ShareSettingsService {
+
+    public record PrefixState(String prefix, PathPattern pattern) {
+    }
+
+    private static final Set<String> RESERVED_PREFIX_SEGMENTS = Set.of(
+        "console", "uc", "apis", "api", "login", "logout", "signup", "upload", "assets",
+        "plugins", "themes", "actuator", "webjars", "archives", "categories", "tags",
+        "authors", "feed", "sitemap.xml", "robots.txt", "sharemanager");
+
+    private static final PathPatternParser PATH_PATTERN_PARSER = PathPatternParser.defaultInstance;
+
+    private final ReactiveSettingFetcher settingFetcher;
+
+    private final AtomicReference<PrefixState> state =
+        new AtomicReference<>(compile(ShareManagerConstants.DEFAULT_SHARE_PREFIX));
+
+    public ShareSettingsService(ReactiveSettingFetcher settingFetcher) {
+        this.settingFetcher = settingFetcher;
+    }
+
+    public record BasicSettings(String sharePrefix) {
+    }
+
+    public void init() {
+        refresh().subscribe();
+    }
+
+    public Mono<Void> refresh() {
+        return settingFetcher.fetch("basic", BasicSettings.class)
+            .doOnNext(settings -> {
+                var raw = settings == null ? null : settings.sharePrefix();
+                var normalized = normalize(raw);
+                if (normalized.isEmpty()) {
+                    log.warn("非法分享前缀 [{}]，回退默认值 {}", raw,
+                        ShareManagerConstants.DEFAULT_SHARE_PREFIX);
+                }
+                state.set(compile(normalized.orElse(
+                    ShareManagerConstants.DEFAULT_SHARE_PREFIX)));
+            })
+            .onErrorResume(e -> {
+                log.warn("读取分享前缀设置失败，沿用当前值", e);
+                return Mono.empty();
+            })
+            .then();
+    }
+
+    @EventListener
+    public void onPluginConfigUpdated(PluginConfigUpdatedEvent event) {
+        refresh().subscribe();
+    }
+
+    public PrefixState current() {
+        return state.get();
+    }
+
+    public String currentPrefix() {
+        return state.get().prefix();
+    }
+
+    public static Optional<String> normalize(String raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        var value = raw.trim();
+        while (value.startsWith("/")) {
+            value = value.substring(1);
+        }
+        while (value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (value.isEmpty() || value.length() > 100) {
+            return Optional.empty();
+        }
+        if (value.contains("..") || value.contains("//")) {
+            return Optional.empty();
+        }
+        if (!value.matches("[a-zA-Z0-9_\\-/]+")) {
+            return Optional.empty();
+        }
+        for (var segment : value.split("/")) {
+            if (segment.isEmpty()
+                || RESERVED_PREFIX_SEGMENTS.contains(segment.toLowerCase(Locale.ROOT))) {
+                return Optional.empty();
+            }
+        }
+        return Optional.of(value);
+    }
+
+    private static PrefixState compile(String prefix) {
+        return new PrefixState(prefix, PATH_PATTERN_PARSER.parse("/" + prefix + "/{slug}"));
+    }
+}

@@ -1,0 +1,20 @@
+apiVersion: plugin.halo.run/v1alpha1
+kind: Plugin
+metadata:
+  name: sharemanager
+spec:
+  requires: ">=2.27.0"
+  displayName: 文件分享管理
+  description: 为文件与文件夹创建分享链接，支持提取码、有效期与访问/下载统计
+  settingName: sharemanager-settings
+  configMapName: sharemanager-config
+  author:
+    name: scottsgevor
+    website: https://foliagepeer.cn
+  logo: logo.png
+  homepage: https://github.com/scottsgevor/halo-plugin-sharemanager
+  repo: https://github.com/scottsgevor/halo-plugin-sharemanager
+  issues: https://github.com/scottsgevor/halo-plugin-sharemanager/issues
+  license:
+    - name: "GPL-3.0"
+      url: "https://github.com/scottsgevor/halo-plugin-sharemanager/blob/main/LICENSE"

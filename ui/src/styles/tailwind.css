@@ -1,0 +1,10 @@
+/*
+ * 仅引入 theme 与 utilities，跳过 preflight，
+ * 避免覆盖 Halo Console 的全局样式；
+ * 工具类在插件页面内生效，保证与后台视觉一致。
+ */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@source "../";

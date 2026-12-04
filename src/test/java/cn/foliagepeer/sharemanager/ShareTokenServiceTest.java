@@ -1,0 +1,85 @@
+package cn.foliagepeer.sharemanager;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import cn.foliagepeer.sharemanager.service.ShareTokenService;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ShareTokenServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    private ShareTokenService service() {
+        return new ShareTokenService(() -> tempDir);
+    }
+
+    @Test
+    void encryptDecryptRoundTrip() {
+        var service = service();
+        var encrypted = service.encryptPassword("Ab3k");
+        assertNotEquals("Ab3k", encrypted);
+        assertEquals("Ab3k", service.decryptPassword(encrypted));
+    }
+
+    @Test
+    void encryptionUsesFreshIv() {
+        var service = service();
+        assertNotEquals(service.encryptPassword("same"),
+            service.encryptPassword("same"));
+    }
+
+    @Test
+    void tokenIssueAndParse() {
+        var service = service();
+        var fingerprint = service.fingerprint("Ab3k");
+        var token = service.issueToken("sharenm1", fingerprint);
+        var payload = service.parseToken(token);
+        assertTrue(payload.isPresent());
+        assertEquals("sharenm1", payload.get().shareName());
+        assertEquals(fingerprint, payload.get().passwordFingerprint());
+    }
+
+    @Test
+    void tamperedOrInvalidTokenRejected() {
+        var service = service();
+        var token = service.issueToken("sharenm1", service.fingerprint("Ab3k"));
+        assertTrue(service.parseToken(token + "x").isEmpty());
+        assertTrue(service.parseToken("not-a-token").isEmpty());
+        assertTrue(service.parseToken("").isEmpty());
+        assertTrue(service.parseToken(null).isEmpty());
+        var dot = token.indexOf('.');
+        var tamperedPayload = (token.charAt(0) == 'a' ? "b" : "a")
+            + token.substring(1);
+        assertTrue(service.parseToken(tamperedPayload).isEmpty());
+    }
+
+    @Test
+    void generatedPasswordCharset() {
+        var service = service();
+        for (int i = 0; i < 50; i++) {
+            var password = service.generatePassword();
+            assertEquals(4, password.length());
+            assertTrue(password.matches(
+                "[23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz]{4}"));
+        }
+    }
+
+    @Test
+    void masterKeyPersistedAcrossInstances() {
+        var service1 = service();
+        var encrypted = service1.encryptPassword("Ab3k");
+        var service2 = service();
+        assertEquals("Ab3k", service2.decryptPassword(encrypted));
+    }
+
+    @Test
+    void fingerprintChangesWithPassword() {
+        var service = service();
+        assertNotEquals(service.fingerprint("Ab3k"), service.fingerprint("Ab3K"));
+    }
+}

@@ -1,0 +1,22 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Node
+node_modules/
+ui/node_modules/
+ui/dist/
+ui/node_modules/.tmp/
+
+# Halo DevTools
+workplace/
+
+# OS / logs
+.DS_Store
+*.log
