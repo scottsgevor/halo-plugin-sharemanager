@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Mono;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
@@ -77,7 +78,7 @@ class ShareLinkServiceTest {
         when(client.update(any(ShareLink.class)))
             .thenThrow(new FakeOptimisticLockException("simulated conflict"));
 
-        assertThrows(FakeOptimisticLockException.class,
+        assertThrows(Exceptions.RetryExhaustedException.class,
             () -> service.appendItems("share0009", List.of(item)).block());
         assertTrue(Files.exists(file));
     }
@@ -96,7 +97,7 @@ class ShareLinkServiceTest {
         when(client.update(any(ShareLink.class)))
             .thenThrow(new FakeOptimisticLockException("simulated conflict"));
 
-        assertThrows(FakeOptimisticLockException.class,
+        assertThrows(Exceptions.RetryExhaustedException.class,
             () -> service.appendItems("share0010", List.of(item)).block());
         assertFalse(Files.exists(file));
     }
