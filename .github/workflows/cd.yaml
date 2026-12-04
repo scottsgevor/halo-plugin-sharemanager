@@ -7,7 +7,7 @@ on:
 
 jobs:
   cd:
-    uses: halo-sigs/reusable-workflows/.github/workflows/plugin-cd.yaml@v5
+    uses: halo-sigs/reusable-workflows/.github/workflows/plugin-cd.yaml@045a5dd72c61775ea923c0a3a58576f680143430 # v5.0.1
     permissions:
       contents: write
     with:
