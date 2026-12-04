@@ -29,6 +29,13 @@ export async function getConfig(): Promise<SharePrefixConfig> {
   return data
 }
 
+export async function getMyUiPermissions(): Promise<string[]> {
+  const { data } = await axiosInstance.get(
+    '/apis/uc.api.halo.run/v1alpha1/users/-/permissions',
+  )
+  return data.uiPermissions || []
+}
+
 export async function listShareLinks(params: {
   page: number
   size: number
