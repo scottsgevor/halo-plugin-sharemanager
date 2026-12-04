@@ -63,6 +63,45 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void appendItemsKeepsFilesAlreadyCommittedToSpec() throws Exception {
+        var item = new ShareLink.Item();
+        item.setId("item0002");
+        item.setPath("keep.txt");
+        var file = fileStorage.itemFile("share0009", "item0002");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "committed");
+
+        var link = sampleLink("share0009");
+        when(client.fetch(ShareLink.class, "share0009"))
+            .thenAnswer(invocation -> Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenThrow(new FakeOptimisticLockException("simulated conflict"));
+
+        assertThrows(FakeOptimisticLockException.class,
+            () -> service.appendItems("share0009", List.of(item)).block());
+        assertTrue(Files.exists(file));
+    }
+
+    @Test
+    void appendItemsDeletesFilesNeverCommittedToSpec() throws Exception {
+        var item = new ShareLink.Item();
+        item.setId("item0003");
+        item.setPath("orphan.txt");
+        var file = fileStorage.itemFile("share0010", "item0003");
+        Files.createDirectories(file.getParent());
+        Files.writeString(file, "orphan");
+
+        when(client.fetch(ShareLink.class, "share0010"))
+            .thenAnswer(invocation -> Mono.just(sampleLink("share0010")));
+        when(client.update(any(ShareLink.class)))
+            .thenThrow(new FakeOptimisticLockException("simulated conflict"));
+
+        assertThrows(FakeOptimisticLockException.class,
+            () -> service.appendItems("share0010", List.of(item)).block());
+        assertFalse(Files.exists(file));
+    }
+
+    @Test
     void authorizeRejectsTokenAfterPasswordChange() {
         var link = passwordLink("share0001", "Ab3k");
         var token = service.issueToken(link);
@@ -156,5 +195,12 @@ class ShareLinkServiceTest {
         link.getSpec().setPasswordEnc(tokenService.encryptPassword(plain));
         link.getSpec().setPasswordFingerprint(tokenService.fingerprint(plain));
         return link;
+    }
+
+    static class FakeOptimisticLockException extends RuntimeException {
+
+        FakeOptimisticLockException(String message) {
+            super(message);
+        }
     }
 }
