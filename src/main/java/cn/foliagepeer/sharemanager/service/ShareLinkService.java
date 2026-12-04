@@ -12,6 +12,8 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.concurrent.Semaphore;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -191,7 +193,26 @@ public class ShareLinkService {
                 link.getSpec().setItems(items);
                 return client.update(link);
             }))
-            .onErrorResume(e -> cleanupOrphanFiles(name, newItems).then(Mono.error(e)));
+            // 更新可能已落库但响应丢失：清理前重读 spec，只删除未被引用的文件
+            .onErrorResume(e -> findByName(name)
+                .map(link -> {
+                    var committed = link.getSpec().getItems() == null ? Set.<String>of()
+                        : link.getSpec().getItems().stream()
+                            .map(ShareLink.Item::getId).collect(Collectors.toSet());
+                    return newItems.stream()
+                        .filter(item -> !committed.contains(item.getId()))
+                        .toList();
+                })
+                .onErrorResume(lookupError -> {
+                    if (lookupError instanceof ResponseStatusException rse
+                        && rse.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+                        return Mono.just(newItems);
+                    }
+                    log.warn("清理前读取分享失败，跳过清理: {}", name, lookupError);
+                    return Mono.just(List.<ShareLink.Item>of());
+                })
+                .flatMap(orphans -> cleanupOrphanFiles(name, orphans))
+                .then(Mono.error(e)));
     }
 
     private Mono<Void> cleanupOrphanFiles(String shareName, List<ShareLink.Item> items) {
