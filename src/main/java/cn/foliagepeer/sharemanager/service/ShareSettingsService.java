@@ -21,7 +21,8 @@ import run.halo.app.plugin.ReactiveSettingFetcher;
 @Component
 public class ShareSettingsService {
 
-    public record PrefixState(String prefix, PathPattern pattern) {
+    public record PrefixState(String prefix, PathPattern pattern,
+                              String configuredPrefix, boolean valid) {
     }
 
     private static final Set<String> RESERVED_PREFIX_SEGMENTS = Set.of(
@@ -34,7 +35,8 @@ public class ShareSettingsService {
     private final ReactiveSettingFetcher settingFetcher;
 
     private final AtomicReference<PrefixState> state =
-        new AtomicReference<>(compile(ShareManagerConstants.DEFAULT_SHARE_PREFIX));
+        new AtomicReference<>(compile(ShareManagerConstants.DEFAULT_SHARE_PREFIX,
+            ShareManagerConstants.DEFAULT_SHARE_PREFIX, true));
 
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher) {
         this.settingFetcher = settingFetcher;
@@ -56,8 +58,11 @@ public class ShareSettingsService {
                     log.warn("非法分享前缀 [{}]，回退默认值 {}", raw,
                         ShareManagerConstants.DEFAULT_SHARE_PREFIX);
                 }
-                state.set(compile(normalized.orElse(
-                    ShareManagerConstants.DEFAULT_SHARE_PREFIX)));
+                var configured = raw == null || raw.isBlank()
+                    ? ShareManagerConstants.DEFAULT_SHARE_PREFIX : raw.trim();
+                var effective =
+                    normalized.orElse(ShareManagerConstants.DEFAULT_SHARE_PREFIX);
+                state.set(compile(effective, configured, normalized.isPresent()));
             })
             .onErrorResume(e -> {
                 log.warn("读取分享前缀设置失败，沿用当前值", e);
@@ -108,7 +113,8 @@ public class ShareSettingsService {
         return Optional.of(value);
     }
 
-    private static PrefixState compile(String prefix) {
-        return new PrefixState(prefix, PATH_PATTERN_PARSER.parse("/" + prefix + "/{slug}"));
+    private static PrefixState compile(String prefix, String configuredPrefix, boolean valid) {
+        return new PrefixState(prefix, PATH_PATTERN_PARSER.parse("/" + prefix + "/{slug}"),
+            configuredPrefix, valid);
     }
 }

@@ -27,6 +27,7 @@ import {
   listShareLinks,
   updateShareLink,
 } from '@/api'
+import type { SharePrefixConfig } from '@/api'
 import type { ShareLinkVo } from '@/types'
 import {
   buildShareUrl,
@@ -61,14 +62,22 @@ watch(keyword, () => {
   }, 300)
 })
 
+function applyConfig(config: SharePrefixConfig) {
+  sharePrefix.value = config.sharePrefix || 'share'
+  if (config.valid === false) {
+    Toast.warning(
+      `设置的前缀「${config.configuredPrefix}」无效，实际使用 /${sharePrefix.value}/`,
+    )
+  }
+}
+
 async function ensureConfig() {
   if (initialized.value) {
     return
   }
   initialized.value = true
   try {
-    const config = await getConfig()
-    sharePrefix.value = config.sharePrefix || 'share'
+    applyConfig(await getConfig())
   } catch (e) {
     sharePrefix.value = 'share'
   }
@@ -114,7 +123,7 @@ function openSettings() {
 async function onSettingClose() {
   settingVisible.value = false
   try {
-    sharePrefix.value = (await getConfig()).sharePrefix || 'share'
+    applyConfig(await getConfig())
   } catch (e) {
     // 保持当前值
   }

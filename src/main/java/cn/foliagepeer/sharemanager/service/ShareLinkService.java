@@ -21,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import reactor.util.retry.Retry;
@@ -176,20 +177,31 @@ public class ShareLinkService {
             return findByName(name);
         }
         return retryConflict(() -> findByName(name).flatMap(link -> {
-            var items = new ArrayList<>(link.getSpec().getItems() == null
-                ? List.<ShareLink.Item>of() : link.getSpec().getItems());
-            var paths = new HashSet<String>();
-            for (var item : items) {
-                paths.add(item.getPath());
-            }
-            for (var item : newItems) {
-                item.setPath(FileNames.uniquePath(item.getPath(), paths));
-                paths.add(item.getPath());
-                items.add(item);
-            }
-            link.getSpec().setItems(items);
-            return client.update(link);
-        }));
+                var items = new ArrayList<>(link.getSpec().getItems() == null
+                    ? List.<ShareLink.Item>of() : link.getSpec().getItems());
+                var paths = new HashSet<String>();
+                for (var item : items) {
+                    paths.add(item.getPath());
+                }
+                for (var item : newItems) {
+                    item.setPath(FileNames.uniquePath(item.getPath(), paths));
+                    paths.add(item.getPath());
+                    items.add(item);
+                }
+                link.getSpec().setItems(items);
+                return client.update(link);
+            }))
+            .onErrorResume(e -> cleanupOrphanFiles(name, newItems).then(Mono.error(e)));
+    }
+
+    private Mono<Void> cleanupOrphanFiles(String shareName, List<ShareLink.Item> items) {
+        return Flux.fromIterable(items)
+            .concatMap(item -> fileStorage.deleteItemFile(shareName, item.getId()))
+            .onErrorResume(e -> {
+                log.warn("清理孤儿文件失败: {}", shareName, e);
+                return Mono.empty();
+            })
+            .then();
     }
 
     public Mono<ShareLink> removeItem(String name, String itemId) {

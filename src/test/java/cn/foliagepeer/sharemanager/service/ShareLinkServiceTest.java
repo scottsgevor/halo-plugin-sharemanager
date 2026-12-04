@@ -1,0 +1,160 @@
+package cn.foliagepeer.sharemanager.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import cn.foliagepeer.sharemanager.model.ShareLink;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Mono;
+import run.halo.app.extension.Metadata;
+import run.halo.app.extension.ReactiveExtensionClient;
+
+class ShareLinkServiceTest {
+
+    @TempDir
+    Path tempDir;
+
+    private ReactiveExtensionClient client;
+
+    private ShareTokenService tokenService;
+
+    private ShareFileStorage fileStorage;
+
+    private ShareLinkService service;
+
+    @BeforeEach
+    void setUp() {
+        client = mock(ReactiveExtensionClient.class);
+        tokenService = new ShareTokenService(() -> tempDir);
+        fileStorage = new ShareFileStorage(() -> tempDir);
+        service = new ShareLinkService(client, tokenService,
+            mock(ShareStatsService.class), fileStorage);
+    }
+
+    @Test
+    void appendItemsFailureCleansOrphanFiles() throws Exception {
+        when(client.fetch(ShareLink.class, "missing")).thenReturn(Mono.empty());
+        var orphan = fileStorage.itemFile("missing", "item0001");
+        Files.createDirectories(orphan.getParent());
+        Files.writeString(orphan, "orphan");
+        var item = new ShareLink.Item();
+        item.setId("item0001");
+        item.setPath("a.txt");
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.appendItems("missing", List.of(item)).block());
+
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
+        assertFalse(Files.exists(orphan));
+    }
+
+    @Test
+    void authorizeRejectsTokenAfterPasswordChange() {
+        var link = passwordLink("share0001", "Ab3k");
+        var token = service.issueToken(link);
+        link.getSpec().setPasswordFingerprint(tokenService.fingerprint("Cd4m"));
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.authorize(link, token));
+        assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+    }
+
+    @Test
+    void authorizeRejectsTokenForOtherShare() {
+        var token = service.issueToken(passwordLink("share0001", "Ab3k"));
+        var other = passwordLink("share0002", "Ab3k");
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.authorize(other, token));
+        assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+    }
+
+    @Test
+    void assertAvailableRejectsDisabledAndExpired() {
+        var disabled = sampleLink("share0001");
+        disabled.getSpec().setEnabled(false);
+        assertEquals(HttpStatus.NOT_FOUND, assertThrows(ResponseStatusException.class,
+            () -> ShareLinkService.assertAvailable(disabled)).getStatusCode());
+
+        var expired = sampleLink("share0002");
+        expired.getSpec().setExpiresAt(Instant.now().minusSeconds(60));
+        assertEquals(HttpStatus.GONE, assertThrows(ResponseStatusException.class,
+            () -> ShareLinkService.assertAvailable(expired)).getStatusCode());
+    }
+
+    @Test
+    void verifyPasswordChecksPlaintext() {
+        var link = passwordLink("share0001", "Ab3k");
+        assertTrue(service.verifyPassword(link, "Ab3k"));
+        assertFalse(service.verifyPassword(link, "Ab3K"));
+        assertFalse(service.verifyPassword(link, null));
+    }
+
+    @Test
+    void updateAttributesKeepsExistingPasswordWhenBlank() {
+        var link = passwordLink("share0001", "Ab3k");
+        var originalEnc = link.getSpec().getPasswordEnc();
+        when(client.fetch(ShareLink.class, "share0001")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        var updated = service.updateAttributes("share0001",
+            new ShareLinkService.UpdateRequest("demo", null, true, null, null, true, null))
+            .block();
+
+        assertNotNull(updated);
+        assertEquals(originalEnc, updated.getSpec().getPasswordEnc());
+    }
+
+    @Test
+    void updateAttributesGeneratesPasswordWhenEnabling() {
+        var link = sampleLink("share0001");
+        when(client.fetch(ShareLink.class, "share0001")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        var updated = service.updateAttributes("share0001",
+            new ShareLinkService.UpdateRequest("demo", null, true, null, null, true, null))
+            .block();
+
+        assertNotNull(updated);
+        assertTrue(updated.getSpec().isPasswordEnabled());
+        assertNotNull(updated.getSpec().getPasswordEnc());
+        var plain = tokenService.decryptPassword(updated.getSpec().getPasswordEnc());
+        assertEquals(tokenService.fingerprint(plain),
+            updated.getSpec().getPasswordFingerprint());
+    }
+
+    private ShareLink sampleLink(String name) {
+        var link = new ShareLink();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        link.setMetadata(metadata);
+        var spec = link.getSpec();
+        spec.setTitle("demo");
+        spec.setSlug("demo-" + name);
+        spec.setEnabled(true);
+        spec.setPasswordEnabled(false);
+        return link;
+    }
+
+    private ShareLink passwordLink(String name, String plain) {
+        var link = sampleLink(name);
+        link.getSpec().setPasswordEnabled(true);
+        link.getSpec().setPasswordEnc(tokenService.encryptPassword(plain));
+        link.getSpec().setPasswordFingerprint(tokenService.fingerprint(plain));
+        return link;
+    }
+}

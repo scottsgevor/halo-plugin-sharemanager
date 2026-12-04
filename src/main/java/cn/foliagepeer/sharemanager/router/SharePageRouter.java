@@ -7,6 +7,7 @@ import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import java.util.HashMap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -93,6 +94,9 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
                     .resolveTemplateNameOrDefault(request.exchange(), "share")
                     .flatMap(templateName -> ServerResponse.ok()
                         .contentType(MediaType.TEXT_HTML)
+                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .header("Referrer-Policy", "no-referrer")
+                        .header("X-Robots-Tag", "noindex")
                         .render(templateName, model));
             })
             .onErrorResume(ResponseStatusException.class, e ->
@@ -115,6 +119,9 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
             .resolveTemplateNameOrDefault(request.exchange(), "share")
             .flatMap(templateName -> ServerResponse.status(status)
                 .contentType(MediaType.TEXT_HTML)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header("Referrer-Policy", "no-referrer")
+                .header("X-Robots-Tag", "noindex")
                 .render(templateName, model));
     }
 

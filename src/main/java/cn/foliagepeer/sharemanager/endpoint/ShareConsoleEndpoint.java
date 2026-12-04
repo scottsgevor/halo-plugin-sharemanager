@@ -80,12 +80,16 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> getConfig(ServerRequest request) {
+        var current = shareSettingsService.current();
         return ServerResponse.ok().contentType(APPLICATION_JSON)
-            .bodyValue(Map.of("sharePrefix", shareSettingsService.currentPrefix()));
+            .bodyValue(Map.of(
+                "sharePrefix", current.prefix(),
+                "configuredPrefix", current.configuredPrefix(),
+                "valid", current.valid()));
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {
-        int page = parseInt(request.queryParam("page").orElse("1"), 1);
+        int page = Math.max(parseInt(request.queryParam("page").orElse("1"), 1), 1);
         int size = parseInt(request.queryParam("size").orElse("20"), 20);
         size = Math.min(Math.max(size, 1), 100);
         var keyword = request.queryParam("keyword").orElse("").trim();

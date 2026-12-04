@@ -4,6 +4,7 @@ import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -114,6 +115,10 @@ public class ShareTokenService {
     }
 
     public Optional<TokenPayload> parseToken(String token) {
+        return parseToken(token, Instant.now());
+    }
+
+    public Optional<TokenPayload> parseToken(String token, Instant now) {
         if (token == null || token.isBlank()) {
             return Optional.empty();
         }
@@ -135,7 +140,7 @@ public class ShareTokenService {
                 return Optional.empty();
             }
             var expiresAt = Instant.ofEpochSecond(Long.parseLong(parts[2]));
-            if (!Instant.now().isBefore(expiresAt)) {
+            if (!now.isBefore(expiresAt)) {
                 return Optional.empty();
             }
             return Optional.of(new TokenPayload(parts[0], parts[1], expiresAt));
@@ -166,13 +171,17 @@ public class ShareTokenService {
             if (Files.notExists(keyFile)) {
                 byte[] key = new byte[32];
                 RANDOM.nextBytes(key);
-                Files.write(keyFile, key, StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE);
                 try {
-                    Files.setPosixFilePermissions(keyFile,
-                        PosixFilePermissions.fromString("rw-------"));
-                } catch (UnsupportedOperationException ignored) {
-                    // 非 POSIX 文件系统
+                    Files.write(keyFile, key, StandardOpenOption.CREATE_NEW,
+                        StandardOpenOption.WRITE);
+                    try {
+                        Files.setPosixFilePermissions(keyFile,
+                            PosixFilePermissions.fromString("rw-------"));
+                    } catch (UnsupportedOperationException ignored) {
+                        // 非 POSIX 文件系统
+                    }
+                } catch (FileAlreadyExistsException ignored) {
+                    // 多副本并发首次启动：另一副本已创建密钥，读取已有值
                 }
             }
             byte[] key = Files.readAllBytes(keyFile);

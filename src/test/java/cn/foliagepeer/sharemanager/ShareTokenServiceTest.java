@@ -5,7 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.foliagepeer.sharemanager.service.ShareTokenService;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -90,5 +94,26 @@ class ShareTokenServiceTest {
         assertNotEquals(service1.fingerprint("Ab3k"), service2.fingerprint("Ab3k"));
         assertEquals(service1.fingerprint("Ab3k"),
             new ShareTokenService(() -> tempDir.resolve("instance-a")).fingerprint("Ab3k"));
+    }
+
+    @Test
+    void expiredTokenRejectedWithSuppliedInstant() {
+        var service = service();
+        var token = service.issueToken("sharenm1", service.fingerprint("Ab3k"));
+        assertTrue(service.parseToken(token, Instant.now().minus(Duration.ofHours(1)))
+            .isPresent());
+        assertTrue(service.parseToken(token, Instant.now().plus(Duration.ofHours(3)))
+            .isEmpty());
+    }
+
+    @Test
+    void preExistingKeyFileAccepted() throws Exception {
+        var dir = tempDir.resolve("preexisting");
+        Files.createDirectories(dir);
+        var key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        Files.write(dir.resolve("token.key"), key);
+        var service = new ShareTokenService(() -> dir);
+        assertEquals("Ab3k", service.decryptPassword(service.encryptPassword("Ab3k")));
     }
 }

@@ -80,8 +80,7 @@ public class ShareFileStorage {
             .doFinally(signal -> deleteQuietly(temp));
     }
 
-    public Mono<Path> createZip(String shareName, List<ShareLink.Item> items,
-                                String zipFileName) {
+    public Mono<Path> createZip(String shareName, List<ShareLink.Item> items) {
         return Mono.fromCallable(() -> zipBlocking(shareName, items))
             .subscribeOn(Schedulers.boundedElastic());
     }
