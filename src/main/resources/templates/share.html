@@ -74,6 +74,22 @@
     .msg { margin: 0; font-size: 13px; color: var(--danger); min-height: 18px; }
     .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
     .count { color: var(--muted); font-size: 13px; }
+    .search {
+      flex: 1 1 180px; min-width: 120px; padding: 8px 12px;
+      border: 1px solid var(--border); border-radius: 10px;
+      font-size: 14px; outline: none; transition: border-color .15s;
+    }
+    .search:focus { border-color: var(--primary); }
+    .zip-progress { height: 6px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin: 0 0 12px; }
+    .zip-progress[hidden] { display: none; }
+    .zip-progress .bar { height: 100%; width: 0; background: var(--primary); transition: width .15s; }
+    .files-msg { margin: 0 0 10px; font-size: 13px; color: var(--muted); min-height: 18px; }
+    .files-msg.error { color: var(--danger); }
+    .list-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 8px 0; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
     .files { display: flex; flex-direction: column; gap: 6px; }
     .group { display: flex; flex-direction: column; gap: 6px; }
     details { border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px; }
@@ -145,8 +161,9 @@
 
     <form id="unlock-form" class="unlock">
       <p class="hint">此分享需要提取码，请输入后查看文件</p>
+      <label class="sr-only" for="password">提取码</label>
       <input id="password" type="text" maxlength="8" autocomplete="off"
-             placeholder="请输入提取码" required/>
+             placeholder="请输入提取码" aria-label="提取码" required/>
       <button type="submit" class="btn" id="unlock-btn">提取文件</button>
       <p class="msg" id="unlock-msg"></p>
     </form>
@@ -155,9 +172,16 @@
       <div class="toolbar">
         <button type="button" class="btn" id="zip-btn">打包下载全部</button>
         <button type="button" class="btn ghost" id="copy-link">复制分享链接</button>
+        <input id="file-search" class="search" type="search" hidden
+               placeholder="搜索文件…" aria-label="搜索文件"/>
         <span class="count" id="count"></span>
+        <span class="sr-only" id="copy-status" aria-live="polite"></span>
       </div>
-      <div class="files" id="files">
+      <div class="zip-progress" id="zip-progress" hidden>
+        <div class="bar" id="zip-progress-bar"></div>
+      </div>
+      <p class="files-msg" id="files-msg" role="status" aria-live="polite"></p>
+      <div class="files" id="files" role="list" aria-busy="true">
         <div class="loading">正在加载文件列表…</div>
       </div>
     </div>
@@ -210,6 +234,14 @@
   var unlockMsg = document.getElementById('unlock-msg');
   var zipBtn = document.getElementById('zip-btn');
   var copyLinkBtn = document.getElementById('copy-link');
+  var searchEl = document.getElementById('file-search');
+  var filesMsg = document.getElementById('files-msg');
+  var copyStatus = document.getElementById('copy-status');
+  var zipProgress = document.getElementById('zip-progress');
+  var zipBar = document.getElementById('zip-progress-bar');
+  var allItems = [];
+  var MAX_RENDER = 500;
+  var ZIP_PROGRESS_LIMIT = 256 * 1024 * 1024;
 
   if (body.classList.contains('error-page') || !slug) {
     return;
@@ -255,6 +287,7 @@
   function fileRow(file) {
     var row = document.createElement('div');
     row.className = 'file';
+    row.setAttribute('role', 'listitem');
     var name = document.createElement('span');
     name.className = 'name';
     name.textContent = file.name;
@@ -274,9 +307,26 @@
   }
 
   function renderFiles(data) {
-    var items = (data && data.items) || [];
+    allItems = (data && data.items) || [];
+    if (searchEl) {
+      searchEl.hidden = allItems.length === 0;
+      searchEl.value = '';
+    }
+    renderFiltered();
+  }
+
+  function renderFiltered() {
+    var keyword = searchEl ? searchEl.value.trim().toLowerCase() : '';
+    var filtered = keyword
+      ? allItems.filter(function (item) {
+        return (item.path || '').toLowerCase().indexOf(keyword) >= 0;
+      })
+      : allItems.slice();
+    var total = filtered.length;
+    var visible = total > MAX_RENDER ? filtered.slice(0, MAX_RENDER) : filtered;
     filesEl.textContent = '';
-    if (!items.length) {
+    filesEl.setAttribute('aria-busy', 'false');
+    if (!allItems.length) {
       var empty = document.createElement('div');
       empty.className = 'empty';
       empty.textContent = '分享中暂无文件';
@@ -284,9 +334,17 @@
       countEl.textContent = '';
       return;
     }
+    if (!total) {
+      var noMatch = document.createElement('div');
+      noMatch.className = 'empty';
+      noMatch.textContent = '未找到匹配的文件';
+      filesEl.appendChild(noMatch);
+      countEl.textContent = '0 / ' + allItems.length + ' 个文件';
+      return;
+    }
     var groups = {};
     var order = [];
-    items.forEach(function (item) {
+    visible.forEach(function (item) {
       var path = item.path || item.id;
       var slash = path.lastIndexOf('/');
       var dir = slash >= 0 ? path.substring(0, slash) : '';
@@ -302,11 +360,12 @@
       if (b === '') return 1;
       return a.localeCompare(b);
     });
+    var expandGroups = order.length <= 5;
     order.forEach(function (dir) {
       var list = groups[dir];
       if (dir) {
         var details = document.createElement('details');
-        details.open = true;
+        details.open = expandGroups;
         var summary = document.createElement('summary');
         summary.textContent = dir + '/';
         details.appendChild(summary);
@@ -319,7 +378,15 @@
         list.forEach(function (file) { filesEl.appendChild(fileRow(file)); });
       }
     });
-    countEl.textContent = items.length + ' 个文件';
+    if (total > MAX_RENDER) {
+      var hint = document.createElement('div');
+      hint.className = 'list-hint';
+      hint.textContent = '仅显示前 ' + MAX_RENDER + ' 个文件，请使用搜索定位';
+      filesEl.appendChild(hint);
+    }
+    countEl.textContent = keyword
+      ? total + ' / ' + allItems.length + ' 个文件'
+      : allItems.length + ' 个文件';
   }
 
   function unlockView(newToken) {
@@ -346,8 +413,139 @@
   }
 
   async function loadAndRender(t) {
+    filesEl.setAttribute('aria-busy', 'true');
     var data = await fetchFiles(t);
     renderFiles(data);
+  }
+
+  function setFilesMessage(text, isError) {
+    if (!filesMsg) return;
+    filesMsg.textContent = text || '';
+    filesMsg.className = isError ? 'files-msg error' : 'files-msg';
+  }
+
+  async function responseErrorMessage(resp, fallback) {
+    try {
+      var data = await resp.json();
+      return data.detail || data.message || fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function handleAuthError(status) {
+    if (status === 401 || status === 403) {
+      lockView();
+      if (unlockMsg) unlockMsg.textContent = '提取码已过期，请重新输入';
+      return true;
+    }
+    return false;
+  }
+
+  function zipFileNameFrom(resp) {
+    var cd = resp.headers.get('Content-Disposition') || '';
+    var star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+    if (star) {
+      try { return decodeURIComponent(star[1]); } catch (e) { /* ignore */ }
+    }
+    var plain = /filename="?([^";]+)"?/i.exec(cd);
+    if (plain) {
+      return plain[1];
+    }
+    return (shareTitle || slug || 'share') + '.zip';
+  }
+
+  var zipFallback = false;
+
+  async function downloadZip() {
+    var url = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/download', token);
+    zipFallback = false;
+    setFilesMessage('');
+    zipBtn.disabled = true;
+    zipProgress.hidden = false;
+    zipBar.style.width = '0%';
+    zipBtn.textContent = '正在打包…';
+    try {
+      var resp = await fetch(url, { headers: { 'Accept': 'application/zip' } });
+      if (!resp.ok) {
+        if (handleAuthError(resp.status)) {
+          return;
+        }
+        throw new Error(await responseErrorMessage(resp,
+          '下载失败（' + resp.status + '）'));
+      }
+      var total = Number(resp.headers.get('Content-Length') || 0);
+      if (!resp.body || !total || total > ZIP_PROGRESS_LIMIT) {
+        zipFallback = true;
+        zipBtn.textContent = '正在打包，请稍候…';
+        window.location.href = url;
+        setTimeout(function () {
+          zipBtn.textContent = '打包下载全部';
+          zipBtn.disabled = false;
+        }, 8000);
+        return;
+      }
+      var reader = resp.body.getReader();
+      var chunks = [];
+      var received = 0;
+      while (true) {
+        var step = await reader.read();
+        if (step.done) {
+          break;
+        }
+        chunks.push(step.value);
+        received += step.value.length;
+        zipBar.style.width = Math.min(100,
+          Math.round((received / total) * 100)) + '%';
+      }
+      var blob = new Blob(chunks, { type: 'application/zip' });
+      var link = document.createElement('a');
+      var objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+      link.download = zipFileNameFrom(resp);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 5000);
+    } catch (e) {
+      setFilesMessage((e && e.message) || '下载失败，请稍后重试', true);
+    } finally {
+      if (!zipFallback) {
+        zipBtn.disabled = false;
+        zipBtn.textContent = '打包下载全部';
+        setTimeout(function () {
+          zipProgress.hidden = true;
+          zipBar.style.width = '0%';
+        }, 600);
+      }
+    }
+  }
+
+  async function probeAndDownload(event, link) {
+    event.preventDefault();
+    var headers = { 'Range': 'bytes=0-0' };
+    var controller = window.AbortController ? new AbortController() : null;
+    var resp;
+    try {
+      resp = await fetch(link.href, controller
+        ? { headers: headers, signal: controller.signal }
+        : { headers: headers });
+      if (controller) {
+        controller.abort();
+      }
+    } catch (e) {
+      window.location.href = link.href;
+      return;
+    }
+    if (handleAuthError(resp.status)) {
+      return;
+    }
+    if (!resp.ok && resp.status !== 206) {
+      setFilesMessage(await responseErrorMessage(resp,
+        '下载失败（' + resp.status + '）'), true);
+      return;
+    }
+    window.location.href = link.href;
   }
 
   if (body.classList.contains('unlocked')) {
@@ -429,10 +627,22 @@
   }
 
   if (zipBtn) {
-    zipBtn.addEventListener('click', function () {
-      window.location.href = buildUrl(
-        '/sharelinks/' + encodeURIComponent(slug) + '/download', token);
-    });
+    zipBtn.addEventListener('click', downloadZip);
+  }
+
+  filesEl.addEventListener('click', function (event) {
+    var target = event.target;
+    while (target && target !== filesEl) {
+      if (target.tagName === 'A' && target.classList.contains('dl')) {
+        probeAndDownload(event, target);
+        return;
+      }
+      target = target.parentNode;
+    }
+  });
+
+  if (searchEl) {
+    searchEl.addEventListener('input', renderFiltered);
   }
 
   // 与 ui/src/utils.ts 的 formatShareCopyText 保持完全一致的复制格式，改动时需同步
@@ -485,6 +695,9 @@
     copyLinkBtn.addEventListener('click', async function () {
       var ok = await copyCleanShareUrl();
       copyLinkBtn.textContent = ok ? '已复制' : '复制失败';
+      if (copyStatus) {
+        copyStatus.textContent = ok ? '分享链接信息已复制' : '复制失败';
+      }
       setTimeout(function () {
         copyLinkBtn.textContent = '复制分享链接';
       }, 1500);
