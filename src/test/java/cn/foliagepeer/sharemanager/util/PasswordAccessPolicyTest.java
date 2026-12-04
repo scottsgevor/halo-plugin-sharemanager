@@ -3,6 +3,7 @@ package cn.foliagepeer.sharemanager.util;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -31,6 +32,16 @@ class PasswordAccessPolicyTest {
     @Test
     void superRoleCanReadPassword() {
         assertTrue(canReadWith("ROLE_super-role"));
+    }
+
+    @Test
+    void manageRoleMatchesRoleTemplateName() throws Exception {
+        try (var in = getClass().getResourceAsStream("/extensions/role-template.yaml")) {
+            assertTrue(in != null);
+            var yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue(yaml.contains("name: " + PasswordAccessPolicy.MANAGE_ROLE),
+                "MANAGE_ROLE 必须与 role-template.yaml 的 metadata.name 一致");
+        }
     }
 
     private static boolean canReadWith(String... authorities) {
