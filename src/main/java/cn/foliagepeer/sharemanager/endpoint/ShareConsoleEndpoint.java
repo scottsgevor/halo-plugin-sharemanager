@@ -11,6 +11,7 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.util.Ids;
+import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
@@ -94,20 +95,21 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         }
         var pageRequest = PageRequestImpl.of(page, size,
             Sort.by(Sort.Order.desc("metadata.creationTimestamp")));
-        return client.listBy(ShareLink.class, builder.build(), pageRequest)
-            .flatMap(result -> Flux.fromIterable(result.getItems())
-                .concatMap(link -> client.fetch(ShareStat.class,
-                        link.getMetadata().getName())
-                    .defaultIfEmpty(emptyStat())
-                    .map(stat -> toVo(link, stat)))
-                .collectList()
-                .map(items -> Map.of(
-                    "items", items,
-                    "total", result.getTotal(),
-                    "page", result.getPage(),
-                    "size", result.getSize())))
-            .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
-                .bodyValue(body));
+        return PasswordAccessPolicy.mayReadPassword().flatMap(mayRead ->
+            client.listBy(ShareLink.class, builder.build(), pageRequest)
+                .flatMap(result -> Flux.fromIterable(result.getItems())
+                    .concatMap(link -> client.fetch(ShareStat.class,
+                            link.getMetadata().getName())
+                        .defaultIfEmpty(emptyStat())
+                        .map(stat -> toVo(link, stat, mayRead)))
+                    .collectList()
+                    .map(items -> Map.of(
+                        "items", items,
+                        "total", result.getTotal(),
+                        "page", result.getPage(),
+                        "size", result.getSize())))
+                .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
+                    .bodyValue(body)));
     }
 
     private Mono<ServerResponse> createShareLink(ServerRequest request) {
@@ -115,18 +117,17 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "请求体不能为空")))
             .flatMap(shareLinkService::create)
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> getShareLink(ServerRequest request) {
         var name = request.pathVariable("name");
         return shareLinkService.findByName(name)
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toDetailVo(link, stat)))
+            .flatMap(link -> PasswordAccessPolicy.mayReadPassword()
+                .flatMap(mayRead -> client.fetch(ShareStat.class,
+                        link.getMetadata().getName())
+                    .defaultIfEmpty(emptyStat())
+                    .map(stat -> toDetailVo(link, stat, mayRead))))
             .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
     }
 
@@ -141,8 +142,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 Instant lastAccessAt, List<ItemVo> items) {
     }
 
-    private ShareDetailVo toDetailVo(ShareLink link, ShareStat stat) {
-        var base = toVo(link, stat);
+    private ShareDetailVo toDetailVo(ShareLink link, ShareStat stat, boolean includePassword) {
+        var base = toVo(link, stat, includePassword);
         var itemVos = link.getSpec().getItems() == null ? List.<ItemVo>of()
             : link.getSpec().getItems().stream()
                 .map(item -> new ItemVo(item.getId(), item.getPath(), item.getSize(),
@@ -162,10 +163,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "请求体不能为空")))
             .flatMap(body -> shareLinkService.updateAttributes(name, body))
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> deleteShareLink(ServerRequest request) {
@@ -213,10 +211,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 return Flux.concat(saves).collectList()
                     .flatMap(items -> shareLinkService.appendItems(name, items));
             })
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> unzipItems(ServerRequest request) {
@@ -238,10 +233,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         : Mono.just(items));
             })
             .flatMap(items -> shareLinkService.appendItems(name, items))
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     public record ImportRequest(List<String> attachmentNames) {
@@ -270,20 +262,14 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                     .collectList();
             })
             .flatMap(items -> shareLinkService.appendItems(name, items))
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> removeItem(ServerRequest request) {
         var name = request.pathVariable("name");
         var itemId = request.pathVariable("itemId");
         return shareLinkService.removeItem(name, itemId)
-            .flatMap(link -> client.fetch(ShareStat.class, link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat)))
-            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+            .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> getStats(ServerRequest request) {
@@ -308,7 +294,16 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                               Instant lastAccessAt) {
     }
 
-    private ShareLinkVo toVo(ShareLink link, ShareStat stat) {
+    private Mono<ServerResponse> respond(ShareLink link) {
+        return PasswordAccessPolicy.mayReadPassword()
+            .flatMap(mayRead -> client.fetch(ShareStat.class,
+                    link.getMetadata().getName())
+                .defaultIfEmpty(emptyStat())
+                .map(stat -> toVo(link, stat, mayRead)))
+            .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
+    }
+
+    private ShareLinkVo toVo(ShareLink link, ShareStat stat, boolean includePassword) {
         var spec = link.getSpec();
         long totalSize = spec.getItems() == null ? 0
             : spec.getItems().stream()
@@ -322,7 +317,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             spec.getDescription(),
             spec.getSlug(),
             spec.isPasswordEnabled(),
-            shareLinkService.decryptPasswordForAdmin(link),
+            includePassword ? shareLinkService.decryptPasswordForAdmin(link) : null,
             spec.getExpiresAt(),
             spec.isEnabled(),
             spec.getItems() == null ? 0 : spec.getItems().size(),
