@@ -1,0 +1,136 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  buildShareUrl,
+  expiryStatus,
+  formatBytes,
+  formatDate,
+  formatShareCopyText,
+  fromDateTimeLocal,
+  toDateTimeLocal,
+} from '../utils'
+
+describe('formatBytes', () => {
+  it('handles empty and small values', () => {
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(1023)).toBe('1023 B')
+    expect(formatBytes(null)).toBe('-')
+    expect(formatBytes(undefined)).toBe('-')
+    expect(formatBytes(Number.NaN)).toBe('-')
+  })
+
+  it('formats larger units', () => {
+    expect(formatBytes(1024)).toBe('1.0 KB')
+    expect(formatBytes(1024 * 1024)).toBe('1.0 MB')
+    expect(formatBytes(1.5 * 1024 * 1024)).toBe('1.5 MB')
+    expect(formatBytes(100 * 1024 * 1024)).toBe('100 MB')
+  })
+})
+
+describe('date helpers', () => {
+  it('formats invalid dates as dash', () => {
+    expect(formatDate(null)).toBe('-')
+    expect(formatDate('not-a-date')).toBe('-')
+    expect(toDateTimeLocal(null)).toBe('')
+    expect(toDateTimeLocal('not-a-date')).toBe('')
+    expect(fromDateTimeLocal('')).toBeNull()
+    expect(fromDateTimeLocal('not-a-date')).toBeNull()
+  })
+
+  it('round-trips datetime-local values', () => {
+    const local = '2026-01-02T03:04'
+    expect(toDateTimeLocal(fromDateTimeLocal(local))).toBe(local)
+  })
+})
+
+describe('expiryStatus', () => {
+  it('treats missing and invalid values as permanent', () => {
+    expect(expiryStatus(null)).toEqual({
+      text: '永久有效',
+      danger: false,
+      permanent: true,
+    })
+    expect(expiryStatus('not-a-date').text).toBe('永久有效')
+  })
+
+  it('marks past dates as expired', () => {
+    const status = expiryStatus('2000-01-01T00:00:00Z')
+    expect(status.text).toBe('已过期')
+    expect(status.danger).toBe(true)
+    expect(status.permanent).toBe(false)
+  })
+
+  it('formats future dates', () => {
+    const iso = new Date(Date.now() + 86_400_000).toISOString()
+    const status = expiryStatus(iso)
+    expect(status.danger).toBe(false)
+    expect(status.permanent).toBe(false)
+    expect(status.text).toBe(formatDate(iso))
+  })
+})
+
+describe('buildShareUrl', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('strips slashes and encodes slug', () => {
+    vi.stubGlobal('location', { origin: 'https://example.com' })
+    expect(buildShareUrl('/public/share/', 'a b')).toBe(
+      'https://example.com/public/share/a%20b',
+    )
+    expect(buildShareUrl('', 'slug')).toBe('https://example.com/share/slug')
+  })
+})
+
+describe('formatShareCopyText', () => {
+  it('builds four lines with password', () => {
+    const text = formatShareCopyText(
+      {
+        title: 'T',
+        passwordEnabled: true,
+        password: 'Ab3k',
+        expiresAt: null,
+      },
+      'https://example.com/share/x',
+    )
+    expect(text.split('\n')).toEqual([
+      '链接：https://example.com/share/x',
+      '分享标题：T',
+      '有效期限：永久有效',
+      '提取码：Ab3k',
+    ])
+  })
+
+  it('falls back to **** when password missing', () => {
+    const text = formatShareCopyText(
+      { title: 'T', passwordEnabled: true },
+      'https://example.com/share/x',
+    )
+    expect(text).toContain('提取码：****')
+  })
+
+  it('shows 无 when password disabled', () => {
+    const text = formatShareCopyText(
+      { title: 'T', passwordEnabled: false },
+      'https://example.com/share/x',
+    )
+    expect(text).toContain('提取码：无')
+  })
+})
+
+describe('share page copy format guard', () => {
+  it('share.html uses the same labels as utils.ts', () => {
+    const templatePath = fileURLToPath(
+      new URL('../../../src/main/resources/templates/share.html', import.meta.url),
+    )
+    const html = readFileSync(templatePath, 'utf8')
+    const text = formatShareCopyText(
+      { title: 'T', passwordEnabled: true, password: 'Ab3k', expiresAt: null },
+      'https://example.com/share/x',
+    )
+    for (const label of ['链接：', '分享标题：', '有效期限：', '提取码：']) {
+      expect(text).toContain(label)
+      expect(html).toContain(label)
+    }
+  })
+})
