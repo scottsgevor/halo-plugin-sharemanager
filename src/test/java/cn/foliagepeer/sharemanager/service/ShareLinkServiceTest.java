@@ -6,20 +6,29 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -101,6 +110,52 @@ class ShareLinkServiceTest {
             () -> service.appendItems("share0010", List.of(item)).block());
         assertTrue(error.getClass().getSimpleName().contains("RetryExhausted"));
         assertFalse(Files.exists(file));
+    }
+
+    @Test
+    void migrateLegacyFingerprintsCountsSuccessAndFailure() {
+        var ok1 = passwordLink("migrate01", "Ab3k");
+        var failing = passwordLink("migrate02", "Cd4m");
+        var ok2 = passwordLink("migrate03", "Ef5n");
+        var alreadyMigrated = passwordLink("migrate04", "Gh6p");
+        alreadyMigrated.getMetadata().setLabels(new HashMap<>());
+        alreadyMigrated.getMetadata().getLabels()
+            .put(ShareManagerConstants.LABEL_FINGERPRINT_MIGRATED, "true");
+
+        when(client.listAll(eq(ShareLink.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(ok1, failing, ok2, alreadyMigrated));
+        when(client.fetch(ShareLink.class, "migrate01")).thenReturn(Mono.just(ok1));
+        when(client.fetch(ShareLink.class, "migrate02"))
+            .thenReturn(Mono.error(new RuntimeException("boom")));
+        when(client.fetch(ShareLink.class, "migrate03")).thenReturn(Mono.just(ok2));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        var result = service.migrateLegacyFingerprints().block();
+
+        assertNotNull(result);
+        assertEquals(3, result.scanned());
+        assertEquals(2, result.migrated());
+        assertEquals(1, result.failed());
+        verify(client, times(2)).update(any(ShareLink.class));
+    }
+
+    @Test
+    void migrateLegacyFingerprintsNoopWhenAllLabeled() {
+        var alreadyMigrated = passwordLink("migrate05", "Ab3k");
+        alreadyMigrated.getMetadata().setLabels(new HashMap<>());
+        alreadyMigrated.getMetadata().getLabels()
+            .put(ShareManagerConstants.LABEL_FINGERPRINT_MIGRATED, "true");
+        when(client.listAll(eq(ShareLink.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(alreadyMigrated));
+
+        var result = service.migrateLegacyFingerprints().block();
+
+        assertNotNull(result);
+        assertEquals(0, result.scanned());
+        assertEquals(0, result.migrated());
+        assertEquals(0, result.failed());
+        verify(client, never()).update(any(ShareLink.class));
     }
 
     @Test
