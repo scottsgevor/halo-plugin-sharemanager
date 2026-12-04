@@ -18,7 +18,13 @@ export interface ShareAttributes {
   enabled: boolean
 }
 
-export async function getConfig(): Promise<{ sharePrefix: string }> {
+export interface SharePrefixConfig {
+  sharePrefix: string
+  configuredPrefix: string
+  valid: boolean
+}
+
+export async function getConfig(): Promise<SharePrefixConfig> {
   const { data } = await axiosInstance.get(`${CONSOLE_API}/config`)
   return data
 }

@@ -194,7 +194,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                              List<ShareLink.Item> items,
                                              ServerRequest request) {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
-        return fileStorage.createZip(shareName, items, zipName)
+        return fileStorage.createZip(shareName, items)
             .flatMap(zipPath -> {
                 shareStatsService.recordDownload(shareName);
                 return Mono.fromCallable(() -> Files.size(zipPath))
