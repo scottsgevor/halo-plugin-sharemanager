@@ -62,14 +62,12 @@ public class ShareTokenService {
         return sb.toString();
     }
 
+    /**
+     * 提取码指纹：HMAC-SHA256(主密钥派生 key, 明文)，加盐防止只读角色离线穷举。
+     */
     public String fingerprint(String plainPassword) {
-        try {
-            var digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(
-                digest.digest(plainPassword.getBytes(StandardCharsets.UTF_8)));
-        } catch (Exception e) {
-            throw new IllegalStateException("计算密码指纹失败", e);
-        }
+        return HexFormat.of().formatHex(
+            hmac(hmacKey, plainPassword.getBytes(StandardCharsets.UTF_8)));
     }
 
     public String encryptPassword(String plainPassword) {

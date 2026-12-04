@@ -82,4 +82,13 @@ class ShareTokenServiceTest {
         var service = service();
         assertNotEquals(service.fingerprint("Ab3k"), service.fingerprint("Ab3K"));
     }
+
+    @Test
+    void fingerprintIsSaltedByMasterKey() {
+        var service1 = new ShareTokenService(() -> tempDir.resolve("instance-a"));
+        var service2 = new ShareTokenService(() -> tempDir.resolve("instance-b"));
+        assertNotEquals(service1.fingerprint("Ab3k"), service2.fingerprint("Ab3k"));
+        assertEquals(service1.fingerprint("Ab3k"),
+            new ShareTokenService(() -> tempDir.resolve("instance-a")).fingerprint("Ab3k"));
+    }
 }

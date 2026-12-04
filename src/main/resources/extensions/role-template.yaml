@@ -10,9 +10,6 @@ metadata:
     rbac.authorization.halo.run/ui-permissions: |
       ["plugin:sharemanager:share:view"]
 rules:
-  - apiGroups: ["sharemanager.foliagepeer.cn"]
-    resources: ["sharelinks"]
-    verbs: ["get", "list"]
   - apiGroups: ["console.api.sharemanager.foliagepeer.cn"]
     resources: ["sharelinks", "sharelinks/stats", "config"]
     verbs: ["get", "list"]
