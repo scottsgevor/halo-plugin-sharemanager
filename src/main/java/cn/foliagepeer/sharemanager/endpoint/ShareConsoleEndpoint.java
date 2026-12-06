@@ -82,44 +82,53 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> getConfig(ServerRequest request) {
-        var current = shareSettingsService.current();
         // 存储策略属于内部基础设施信息，仅 manage 角色可见
-        return PasswordAccessPolicy.mayManage().flatMap(canManage -> {
-            var body = new HashMap<String, Object>();
-            body.put("sharePrefix", current.prefix());
-            body.put("configuredPrefix", current.configuredPrefix());
-            body.put("valid", current.valid());
-            if (!canManage) {
-                body.put("attachmentPolicy", "");
-                body.put("availablePolicies", List.of());
-                return ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(body);
-            }
-            var policy = shareSettingsService.currentAttachmentPolicyName();
-            body.put("attachmentPolicy", policy == null ? "" : policy);
-            return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
-                .map(item -> {
-                    var displayName = item.getSpec() == null
-                        ? null : item.getSpec().getDisplayName();
-                    return Map.of(
-                        "name", item.getMetadata().getName(),
-                        "displayName", displayName == null
-                            ? item.getMetadata().getName() : displayName);
-                })
-                .collectList()
-                .flatMap(available -> {
-                    body.put("availablePolicies", available);
-                    return ServerResponse.ok().contentType(APPLICATION_JSON)
-                        .bodyValue(body);
-                });
-        });
+        return PasswordAccessPolicy.mayManage()
+            .flatMap(canManage -> configBody(canManage)
+                .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
+                    .bodyValue(body)));
     }
 
-    public record ConfigUpdateRequest(String attachmentPolicyName) {
+    Mono<Map<String, Object>> configBody(boolean canManage) {
+        var current = shareSettingsService.current();
+        var body = new HashMap<String, Object>();
+        body.put("sharePrefix", current.prefix());
+        body.put("configuredPrefix", current.configuredPrefix());
+        body.put("valid", current.valid());
+        // 行为开关而非基础设施信息，view 角色同样返回
+        body.put("deleteShareAttachments",
+            shareSettingsService.shouldDeleteShareAttachments());
+        if (!canManage) {
+            body.put("attachmentPolicy", "");
+            body.put("availablePolicies", List.of());
+            return Mono.just(body);
+        }
+        var policy = shareSettingsService.currentAttachmentPolicyName();
+        body.put("attachmentPolicy", policy == null ? "" : policy);
+        return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
+            .map(item -> {
+                var displayName = item.getSpec() == null
+                    ? null : item.getSpec().getDisplayName();
+                return Map.of(
+                    "name", item.getMetadata().getName(),
+                    "displayName", displayName == null
+                        ? item.getMetadata().getName() : displayName);
+            })
+            .collectList()
+            .map(available -> {
+                body.put("availablePolicies", available);
+                return body;
+            });
+    }
+
+    public record ConfigUpdateRequest(String attachmentPolicyName,
+                                      Boolean deleteShareAttachments) {
     }
 
     /**
-     * 由插件自身 Console API 写入存储策略，授权依据 sharemanager 角色而非 Halo 核心的
+     * 由插件自身 Console API 写入配置，授权依据 sharemanager 角色而非 Halo 核心的
      * 插件管理角色（json-config 端点仅 role-template-manage-plugins 可写）。
+     * 字段为 null 表示不修改。
      */
     private Mono<ServerResponse> updateConfig(ServerRequest request) {
         return PasswordAccessPolicy.mayManage()
@@ -131,8 +140,17 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 return request.bodyToMono(ConfigUpdateRequest.class)
                     .switchIfEmpty(Mono.error(new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "请求体不能为空")))
-                    .flatMap(body -> shareSettingsService.updateAttachmentPolicy(
-                        body.attachmentPolicyName()))
+                    .flatMap(body -> {
+                        Mono<Void> policy = body.attachmentPolicyName() == null
+                            ? Mono.empty()
+                            : shareSettingsService.updateAttachmentPolicy(
+                                body.attachmentPolicyName());
+                        Mono<Void> deleteSetting = body.deleteShareAttachments() == null
+                            ? Mono.empty()
+                            : shareSettingsService.updateDeleteShareAttachments(
+                                body.deleteShareAttachments());
+                        return policy.then(deleteSetting);
+                    })
                     .then(ServerResponse.noContent().build());
             });
     }

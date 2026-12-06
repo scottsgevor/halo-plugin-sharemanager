@@ -158,18 +158,33 @@ public class ShareSettingsService {
                         .then();
                 }
                 // 懒装配：策略校验失败时不再读取插件 ConfigMap
-                return validate.then(Mono.defer(() -> writeAttachmentPolicy(value)));
+                return validate.then(Mono.defer(() ->
+                    writeBasicField("attachmentPolicyName", value)));
             })
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
-                .filter(e -> {
-                    var simpleName = e.getClass().getSimpleName();
-                    return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
-                        || simpleName.contains("AlreadyExists");
-                }))
+                .filter(ShareSettingsService::isWriteConflict))
             .then(Mono.defer(this::refresh));
     }
 
-    private Mono<Void> writeAttachmentPolicy(String value) {
+    /**
+     * 更新「删除分享时是否删除附件」开关。
+     * 只覆盖 basic 组内的 deleteShareAttachments，保留其他字段；
+     * 写入后统一通过 {@link #refresh()} 重新读取，保证缓存单一数据源。
+     */
+    public Mono<Void> updateDeleteShareAttachments(boolean delete) {
+        return Mono.defer(() -> writeBasicField("deleteShareAttachments", delete))
+            .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
+                .filter(ShareSettingsService::isWriteConflict))
+            .then(Mono.defer(this::refresh));
+    }
+
+    private static boolean isWriteConflict(Throwable e) {
+        var simpleName = e.getClass().getSimpleName();
+        return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
+            || simpleName.contains("AlreadyExists");
+    }
+
+    private Mono<Void> writeBasicField(String field, Object value) {
         return client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
             .switchIfEmpty(Mono.error(new ResponseStatusException(
                 HttpStatus.INTERNAL_SERVER_ERROR, "插件未安装")))
@@ -186,7 +201,7 @@ public class ShareSettingsService {
                             ? new HashMap<String, String>()
                             : new HashMap<>(configMap.getData());
                         var basic = basicNode(data.get("basic"));
-                        basic.put("attachmentPolicyName", value);
+                        putBasicValue(basic, field, value);
                         data.put("basic", toJson(basic));
                         configMap.setData(data);
                         return client.update(configMap);
@@ -197,7 +212,7 @@ public class ShareSettingsService {
                         metadata.setName(configMapName);
                         configMap.setMetadata(metadata);
                         var basic = MAPPER.createObjectNode();
-                        basic.put("attachmentPolicyName", value);
+                        putBasicValue(basic, field, value);
                         var data = new HashMap<String, String>();
                         data.put("basic", toJson(basic));
                         configMap.setData(data);
@@ -205,6 +220,14 @@ public class ShareSettingsService {
                     }));
             })
             .then();
+    }
+
+    private static void putBasicValue(ObjectNode basic, String field, Object value) {
+        if (value instanceof Boolean flag) {
+            basic.put(field, flag.booleanValue());
+        } else {
+            basic.put(field, value == null ? "" : value.toString());
+        }
     }
 
     private static ObjectNode basicNode(String raw) {

@@ -35,7 +35,7 @@ import {
   getConfig,
   getShareLink,
   listShareLinks,
-  saveAttachmentPolicy,
+  saveConfig,
   updateShareLink,
 } from '@/api'
 import type { PolicyOption, SharePrefixConfig } from '@/api'
@@ -69,6 +69,7 @@ const policyVisible = ref(false)
 const policySaving = ref(false)
 const policies = ref<PolicyOption[]>([])
 const selectedPolicy = ref('')
+const deleteAttachments = ref(true)
 
 const policyOptions = computed(() => [
   { label: '（未选择）', value: '' },
@@ -92,6 +93,7 @@ function applyConfig(config: SharePrefixConfig) {
   sharePrefix.value = config.sharePrefix || 'share'
   policies.value = config.availablePolicies || []
   selectedPolicy.value = config.attachmentPolicy || ''
+  deleteAttachments.value = config.deleteShareAttachments !== false
   if (config.valid === false) {
     Toast.warning(
       `设置的前缀「${config.configuredPrefix}」无效，实际使用 /${sharePrefix.value}/`,
@@ -180,8 +182,11 @@ function openPolicy() {
 async function savePolicy() {
   policySaving.value = true
   try {
-    await saveAttachmentPolicy(selectedPolicy.value)
-    Toast.success('存储策略已保存')
+    await saveConfig({
+      attachmentPolicyName: selectedPolicy.value,
+      deleteShareAttachments: deleteAttachments.value,
+    })
+    Toast.success('设置已保存')
     policyVisible.value = false
     applyConfig(await getConfig())
   } catch (e: any) {
@@ -230,9 +235,15 @@ async function toggleEnabled(item: ShareLinkVo) {
 }
 
 function confirmDelete(item: ShareLinkVo) {
+  const willDeleteFiles = deleteAttachments.value
+  const retainedText = item.itemCount > 0
+    ? `已上传的 ${item.itemCount} 个附件会保留在附件库中（变为未分组）。`
+    : '分享中没有上传的附件。'
   Dialog.warning({
     title: '删除分享',
-    description: `确定要删除「${item.title}」吗？分享中的文件与统计数据将一并删除，且无法恢复。`,
+    description: willDeleteFiles
+      ? `确定要删除「${item.title}」吗？分享中的文件与统计数据将一并删除，且无法恢复。`
+      : `确定要删除「${item.title}」吗？分享记录与统计数据将被删除；${retainedText}`,
     confirmType: 'danger',
     confirmText: '删除',
     cancelText: '取消',
@@ -275,7 +286,7 @@ load()
           <template #icon>
             <IconDatabase2Line />
           </template>
-          存储策略
+          存储与删除
         </VButton>
         <VButton :loading="loading" @click="load">
           <template #icon>
@@ -422,6 +433,7 @@ load()
     v-model:visible="formVisible"
     :share-name="editingName"
     :share-prefix="sharePrefix"
+    :delete-attachments="deleteAttachments"
     @saved="load"
   />
   <ShareStatsModal v-model:visible="statsVisible" :share="statsTarget" />
@@ -432,7 +444,7 @@ load()
   />
   <VModal
     :visible="policyVisible"
-    title="存储策略"
+    title="存储与删除设置"
     :width="520"
     :mount-to-body="true"
     @close="policyVisible = false"
@@ -447,6 +459,13 @@ load()
         name="attachmentPolicy"
         label="存储策略"
         :options="policyOptions"
+      />
+      <FormKit
+        v-model="deleteAttachments"
+        type="checkbox"
+        name="deleteShareAttachments"
+        label="删除分享时同时删除上传的附件"
+        help="关闭后，删除分享或移除条目时保留已上传的附件（附件变为未分组，可在附件库中管理）。从附件库导入的引用始终不受影响。"
       />
       <VAlert
         v-if="policies.length === 0"

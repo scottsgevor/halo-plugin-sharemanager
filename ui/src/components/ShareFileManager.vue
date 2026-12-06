@@ -9,6 +9,7 @@ import { formatBytes } from '@/utils'
 const props = defineProps<{
   shareName: string
   items: ShareItem[]
+  deleteAttachments: boolean
 }>()
 
 const emit = defineEmits<{
@@ -140,21 +141,25 @@ async function onAttachmentSelect(attachments: AttachmentLike[]) {
 
 function confirmRemove(item: ShareItem) {
   const isReference = item.sourceType === 'ATTACHMENT'
+  // 引用始终只移除引用；本插件上传的文件按全局开关决定删或留
+  const keepsFile = isReference || !props.deleteAttachments
   Dialog.warning({
-    title: isReference ? '移除引用' : '删除文件',
+    title: keepsFile ? '移除条目' : '删除文件',
     description: isReference
       ? `确定从分享中移除「${item.path}」的引用吗？原附件仍会保留在附件库。`
-      : `确定从分享中移除「${item.path}」吗？该文件将从附件库删除。`,
+      : keepsFile
+        ? `确定从分享中移除「${item.path}」吗？附件会保留在附件库中（变为未分组）。`
+        : `确定从分享中移除「${item.path}」吗？该文件将从附件库删除。`,
     confirmType: 'danger',
-    confirmText: isReference ? '移除' : '删除',
+    confirmText: keepsFile ? '移除' : '删除',
     cancelText: '取消',
     onConfirm: async () => {
       try {
         await removeItem(props.shareName, item.id)
-        Toast.success('已删除')
+        Toast.success(keepsFile ? '已移除条目，附件已保留' : '已删除')
         emit('refresh')
       } catch (e: any) {
-        Toast.error(e?.response?.data?.detail || e?.message || '删除失败')
+        Toast.error(e?.response?.data?.detail || e?.message || '操作失败')
       }
     },
   })
