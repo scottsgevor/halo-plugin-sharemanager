@@ -48,7 +48,8 @@ public class AttachmentDownloadService {
                 "文件已丢失")))
             .flatMap(attachment -> attachmentService
                 .getSharedURL(attachment, SHARE_URL_TTL)
-                .switchIfEmpty(attachmentService.getPermalink(attachment)))
+                .switchIfEmpty(Mono.defer(
+                    () -> attachmentService.getPermalink(attachment))))
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件已丢失")));
     }
