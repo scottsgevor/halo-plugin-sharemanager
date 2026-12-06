@@ -188,7 +188,8 @@ public class AttachmentUploadService {
                 var groupOptions = ListOptions.builder()
                     .fieldQuery(Queries.equal("spec.groupName", groupName))
                     .build();
-                return client.listAll(Attachment.class, groupOptions, Sort.unsorted());
+                return client.listAll(Attachment.class, groupOptions, Sort.unsorted())
+                    .filter(attachment -> belongsToGroup(attachment, groupName));
             })
             .onErrorResume(e -> {
                 log.warn("按 Group 字段查询附件失败，回退全表扫描: {}", groupName, e);

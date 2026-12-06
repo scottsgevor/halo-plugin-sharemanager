@@ -155,7 +155,7 @@ public class ShareSettingsService {
                     return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
                         || simpleName.contains("AlreadyExists");
                 }))
-            .then(refresh());
+            .then(Mono.defer(this::refresh));
     }
 
     private Mono<Void> writeAttachmentPolicy(String value) {
