@@ -17,6 +17,9 @@ public final class ShareManagerConstants {
     public static final String LABEL_SHARE_ATTACHMENT =
         "sharemanager.foliagepeer.cn/share-attachment";
 
+    /** 用户主动保留的附件标记，孤儿扫描跳过带此 label 的附件。 */
+    public static final String LABEL_SHARE_RETAINED = "sharemanager.foliagepeer.cn/retained";
+
     public static final String LABEL_FINGERPRINT_MIGRATED =
         "sharemanager.foliagepeer.cn/fingerprint-migrated";
 
