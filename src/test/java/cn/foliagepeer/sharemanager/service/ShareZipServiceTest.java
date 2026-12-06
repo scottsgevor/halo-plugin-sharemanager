@@ -42,7 +42,7 @@ class ShareZipServiceTest {
 
     @Test
     void uploadZipUploadsEntriesWithDedup() throws IOException {
-        var zip = zip(StandardCharsets.UTF_8, new String[] {"文档/a.txt", "文档/a.txt", "b.md"});
+        var zip = zip(StandardCharsets.UTF_8, new String[] {"文档/a.txt", "文档//a.txt", "b.md"});
         when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
             any())).thenAnswer(invocation -> Mono.just(attachment("att-" + counter++)));
 
