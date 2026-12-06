@@ -143,7 +143,7 @@ function openPolicy() {
 async function savePolicy() {
   policySaving.value = true
   try {
-    await saveAttachmentPolicy(sharePrefix.value, selectedPolicy.value)
+    await saveAttachmentPolicy(selectedPolicy.value)
     Toast.success('存储策略已保存')
     policyVisible.value = false
     applyConfig(await getConfig())
