@@ -5,6 +5,8 @@ export interface ShareItem {
   mediaType?: string
   sourceType?: string
   sourceName?: string
+  attachmentName?: string
+  policyName?: string
 }
 
 export interface ShareLinkVo {

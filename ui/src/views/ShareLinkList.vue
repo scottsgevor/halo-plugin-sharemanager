@@ -12,6 +12,7 @@ import {
   VEntityContainer,
   VEntityField,
   VLoading,
+  VModal,
   VPageHeader,
   VPagination,
   VSpace,
@@ -26,9 +27,10 @@ import {
   getMyUiPermissions,
   getShareLink,
   listShareLinks,
+  saveAttachmentPolicy,
   updateShareLink,
 } from '@/api'
-import type { SharePrefixConfig } from '@/api'
+import type { PolicyOption, SharePrefixConfig } from '@/api'
 import type { ShareLinkVo } from '@/types'
 import {
   buildShareUrl,
@@ -53,6 +55,10 @@ const editingName = ref<string | null>(null)
 const statsVisible = ref(false)
 const statsTarget = ref<ShareLinkVo | null>(null)
 const settingVisible = ref(false)
+const policyVisible = ref(false)
+const policySaving = ref(false)
+const policies = ref<PolicyOption[]>([])
+const selectedPolicy = ref('')
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -66,6 +72,8 @@ watch(keyword, () => {
 
 function applyConfig(config: SharePrefixConfig) {
   sharePrefix.value = config.sharePrefix || 'share'
+  policies.value = config.availablePolicies || []
+  selectedPolicy.value = config.attachmentPolicy || ''
   if (config.valid === false) {
     Toast.warning(
       `设置的前缀「${config.configuredPrefix}」无效，实际使用 /${sharePrefix.value}/`,
@@ -126,6 +134,24 @@ function openStats(item: ShareLinkVo) {
 
 function openSettings() {
   settingVisible.value = true
+}
+
+function openPolicy() {
+  policyVisible.value = true
+}
+
+async function savePolicy() {
+  policySaving.value = true
+  try {
+    await saveAttachmentPolicy(sharePrefix.value, selectedPolicy.value)
+    Toast.success('存储策略已保存')
+    policyVisible.value = false
+    applyConfig(await getConfig())
+  } catch (e: any) {
+    Toast.error(e?.response?.data?.detail || e?.message || '保存失败')
+  } finally {
+    policySaving.value = false
+  }
 }
 
 async function onSettingClose() {
@@ -203,6 +229,9 @@ load()
           当前访问前缀：/{{ sharePrefix }}/
         </span>
         <VButton type="secondary" @click="openSettings">设置</VButton>
+        <VButton v-if="canManage" type="secondary" @click="openPolicy">
+          存储策略
+        </VButton>
         <VButton :loading="loading" @click="load">刷新</VButton>
         <VButton v-if="canManage" type="primary" @click="openCreate">新建分享</VButton>
       </VSpace>
@@ -344,4 +373,42 @@ load()
     name="sharemanager"
     @close="onSettingClose"
   />
+  <VModal
+    :visible="policyVisible"
+    title="存储策略"
+    :width="520"
+    @close="policyVisible = false"
+  >
+    <div class="space-y-3">
+      <p class="text-sm text-gray-500">
+        分享文件将存储在所选 Halo 附件存储策略中（local / S3 / OSS 等）。未配置或策略不存在时上传会被拒绝。
+      </p>
+      <select
+        v-model="selectedPolicy"
+        class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+      >
+        <option value="">（未选择）</option>
+        <option
+          v-for="policy in policies"
+          :key="policy.name"
+          :value="policy.name"
+        >
+          {{ policy.displayName }}（{{ policy.name }}）
+        </option>
+      </select>
+      <p v-if="policies.length === 0" class="text-sm text-orange-600">
+        当前没有可用的存储策略，请先在「附件 → 存储策略」中创建。
+      </p>
+    </div>
+    <template #footer>
+      <div class="flex justify-end">
+        <VSpace>
+          <VButton @click="policyVisible = false">取消</VButton>
+          <VButton type="primary" :loading="policySaving" @click="savePolicy">
+            保存
+          </VButton>
+        </VSpace>
+      </div>
+    </template>
+  </VModal>
 </template>
