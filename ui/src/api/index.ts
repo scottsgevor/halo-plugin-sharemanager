@@ -29,6 +29,7 @@ export interface SharePrefixConfig {
   valid: boolean
   attachmentPolicy: string
   availablePolicies: PolicyOption[]
+  deleteShareAttachments: boolean
 }
 
 export async function getConfig(): Promise<SharePrefixConfig> {
@@ -36,12 +37,15 @@ export async function getConfig(): Promise<SharePrefixConfig> {
   return data
 }
 
-export async function saveAttachmentPolicy(
-  attachmentPolicyName: string,
-): Promise<void> {
-  // 走插件自身 Console API：服务端只合并 basic.attachmentPolicyName，
+export interface ConfigUpdate {
+  attachmentPolicyName?: string
+  deleteShareAttachments?: boolean
+}
+
+export async function saveConfig(payload: ConfigUpdate): Promise<void> {
+  // 走插件自身 Console API：服务端只合并 basic 组内对应字段，
   // 授权依据 sharemanager-role-manage，无需 Halo 插件管理权限
-  await axiosInstance.put(`${CONSOLE_API}/config`, { attachmentPolicyName })
+  await axiosInstance.put(`${CONSOLE_API}/config`, payload)
 }
 
 export async function listShareLinks(params: {

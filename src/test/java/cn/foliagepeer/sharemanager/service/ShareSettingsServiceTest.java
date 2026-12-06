@@ -139,9 +139,58 @@ class ShareSettingsServiceTest {
 
     private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
                                     String attachmentPolicyName) {
+        stubFetcher(fetcher, sharePrefix, attachmentPolicyName, null);
+    }
+
+    private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
+                                    String attachmentPolicyName,
+                                    Boolean deleteShareAttachments) {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                sharePrefix, attachmentPolicyName, null)));
+                sharePrefix, attachmentPolicyName, deleteShareAttachments)));
+    }
+
+    @Test
+    void updateDeleteShareAttachmentsMergesBasicGroupAndKeepsOtherFields() throws Exception {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client,
+            "{\"sharePrefix\":\"public/share\",\"attachmentPolicyName\":\"default-policy\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "public/share", "default-policy", false);
+
+        service.updateDeleteShareAttachments(false).block();
+
+        var captor = ArgumentCaptor.forClass(ConfigMap.class);
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertEquals("public/share", saved.get("sharePrefix").asString());
+        assertEquals("default-policy", saved.get("attachmentPolicyName").asString());
+        assertFalse(saved.get("deleteShareAttachments").asBoolean());
+        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        assertFalse(service.shouldDeleteShareAttachments());
+    }
+
+    @Test
+    void updateDeleteShareAttachmentsRefreshesToTrueState() throws Exception {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "share", null, true);
+
+        service.updateDeleteShareAttachments(true).block();
+
+        var captor = ArgumentCaptor.forClass(ConfigMap.class);
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertTrue(saved.get("deleteShareAttachments").asBoolean());
+        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        assertTrue(service.shouldDeleteShareAttachments());
     }
 
     @Test

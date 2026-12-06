@@ -40,6 +40,7 @@ const props = defineProps<{
   visible: boolean
   shareName?: string | null
   sharePrefix: string
+  deleteAttachments: boolean
 }>()
 
 const emit = defineEmits<{
@@ -275,6 +276,7 @@ async function save() {
           v-if="internalName"
           :share-name="internalName"
           :items="items"
+          :delete-attachments="deleteAttachments"
           @refresh="loadDetail(internalName as string)"
         />
         <div v-else class="text-sm text-gray-400">
