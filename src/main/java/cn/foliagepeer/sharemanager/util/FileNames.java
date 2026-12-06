@@ -8,7 +8,7 @@ public final class FileNames {
     }
 
     /**
-     * 若路径已存在，则生成为 "name (1).ext"、"name (2).ext" 形式。
+     * 若路径已存在，则追加随机后缀生成 "name-xxxxxxxx.ext"，对齐 Halo 官方附件命名习惯。
      */
     public static String uniquePath(String path, Set<String> existing) {
         if (!existing.contains(path)) {
@@ -20,8 +20,8 @@ public final class FileNames {
         var dot = fileName.lastIndexOf('.');
         var base = dot > 0 ? fileName.substring(0, dot) : fileName;
         var ext = dot > 0 ? fileName.substring(dot) : "";
-        for (int i = 1; ; i++) {
-            var candidate = dir + base + " (" + i + ")" + ext;
+        while (true) {
+            var candidate = dir + base + "-" + Ids.randomId(8) + ext;
             if (!existing.contains(candidate)) {
                 return candidate;
             }
