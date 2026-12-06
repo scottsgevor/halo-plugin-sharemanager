@@ -9,6 +9,8 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -22,13 +24,16 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.plugin.PluginsRootGetter;
 
 /**
  * ZIP 上传：先落临时文件，再逐 entry 流式上传到附件库；保留 zip bomb 防护与 GBK 回退。
@@ -36,6 +41,8 @@ import run.halo.app.core.extension.attachment.Attachment;
 @Slf4j
 @Service
 public class ShareZipService {
+
+    private static final long DEFAULT_MAX_ZIP_SIZE = 2L * 1024 * 1024 * 1024;
 
     private static final long DEFAULT_MAX_ENTRY_SIZE = 2L * 1024 * 1024 * 1024;
 
@@ -49,6 +56,10 @@ public class ShareZipService {
 
     private final AttachmentUploadService uploadService;
 
+    private final Path tempDir;
+
+    private final long maxZipSize;
+
     private final long maxEntrySize;
 
     private final long maxTotalUncompressed;
@@ -56,17 +67,46 @@ public class ShareZipService {
     private final int maxEntries;
 
     @Autowired
-    public ShareZipService(AttachmentUploadService uploadService) {
-        this(uploadService, DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_TOTAL_UNCOMPRESSED,
+    public ShareZipService(AttachmentUploadService uploadService,
+                           PluginsRootGetter pluginsRootGetter) {
+        this(uploadService,
+            pluginsRootGetter.get().resolve("sharemanager").resolve("tmp"),
+            DEFAULT_MAX_ZIP_SIZE, DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_TOTAL_UNCOMPRESSED,
             DEFAULT_MAX_ENTRIES);
     }
 
-    ShareZipService(AttachmentUploadService uploadService, long maxEntrySize,
-                    long maxTotalUncompressed, int maxEntries) {
+    ShareZipService(AttachmentUploadService uploadService, Path tempDir, long maxZipSize,
+                    long maxEntrySize, long maxTotalUncompressed, int maxEntries) {
         this.uploadService = uploadService;
+        this.tempDir = tempDir;
+        this.maxZipSize = maxZipSize;
         this.maxEntrySize = maxEntrySize;
         this.maxTotalUncompressed = maxTotalUncompressed;
         this.maxEntries = maxEntries;
+    }
+
+    public Mono<Void> cleanupStaleTempFiles() {
+        return Mono.fromRunnable(() -> {
+                if (Files.notExists(tempDir)) {
+                    return;
+                }
+                var threshold = Instant.now().minus(Duration.ofHours(1));
+                try (var stream = Files.list(tempDir)) {
+                    stream.filter(path -> {
+                            try {
+                                return Files.getLastModifiedTime(path).toInstant()
+                                    .isBefore(threshold);
+                            } catch (IOException e) {
+                                return false;
+                            }
+                        })
+                        .forEach(ShareZipService::deleteQuietly);
+                } catch (IOException e) {
+                    log.warn("清理 ZIP 临时目录失败: {}", tempDir, e);
+                }
+            })
+            .subscribeOn(Schedulers.boundedElastic())
+            .then();
     }
 
     public Mono<List<ShareLink.Item>> uploadZip(String shareName, String shareTitle,
@@ -74,11 +114,19 @@ public class ShareZipService {
         return Mono.defer(() -> {
             Path temp;
             try {
-                temp = Files.createTempFile("sharemanager-zip-", ".zip");
+                Files.createDirectories(tempDir);
+                temp = Files.createTempFile(tempDir, "zip-", ".zip");
             } catch (IOException e) {
                 return Mono.error(e);
             }
-            return DataBufferUtils.write(zipPart.content(), temp)
+            var received = new AtomicLong();
+            var content = zipPart.content().doOnNext(buffer -> {
+                if (received.addAndGet(buffer.readableByteCount()) > maxZipSize) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "ZIP 超过大小限制（最大 " + maxZipSize / 1024 / 1024 + "MB）");
+                }
+            });
+            return DataBufferUtils.write(content, temp)
                 .then(Mono.fromCallable(() -> openZip(temp))
                     .subscribeOn(Schedulers.boundedElastic()))
                 .flatMap(zip -> uploadEntries(zip, shareName, shareTitle)
@@ -143,7 +191,7 @@ public class ShareZipService {
 
     private TempEntry extractEntry(ZipFile zip, ZipEntry entry, AtomicLong totalBytes)
         throws IOException {
-        var temp = Files.createTempFile("sharemanager-entry-", ".tmp");
+        var temp = Files.createTempFile(tempDir, "entry-", ".tmp");
         try (var in = new BoundedEntryInputStream(zip.getInputStream(entry),
                 entry.getName(), totalBytes, maxEntrySize, maxTotalUncompressed);
              var out = Files.newOutputStream(temp)) {

@@ -18,8 +18,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.server.ResponseStatusException;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -32,6 +35,9 @@ import run.halo.app.core.extension.attachment.endpoint.SimpleFilePart;
 import run.halo.app.extension.Metadata;
 
 class ShareZipServiceTest {
+
+    @TempDir
+    Path tempDir;
 
     private AttachmentUploadService uploadService;
 
@@ -49,7 +55,7 @@ class ShareZipServiceTest {
                 return content.then(Mono.just(attachment("att-" + counter++)));
             });
 
-        var service = new ShareZipService(uploadService);
+        var service = service();
         var items = service.uploadZip("share001", "标题", filePart(zip)).block();
 
         assertNotNull(items);
@@ -68,7 +74,7 @@ class ShareZipServiceTest {
         when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
             any())).thenReturn(Mono.just(attachment("att-gbk")));
 
-        var service = new ShareZipService(uploadService);
+        var service = service();
         var items = service.uploadZip("share001", "标题", filePart(zip)).block();
 
         assertNotNull(items);
@@ -86,7 +92,8 @@ class ShareZipServiceTest {
             });
         when(uploadService.cleanup(any())).thenReturn(Mono.empty());
 
-        var service = new ShareZipService(uploadService, 10, 10_000, 100);
+        var service = new ShareZipService(uploadService, tempDir, 10_000_000,
+            10, 10_000, 100);
 
         assertThrows(RuntimeException.class,
             () -> service.uploadZip("share001", "标题", filePart(zip)).block());
@@ -96,7 +103,8 @@ class ShareZipServiceTest {
     @Test
     void uploadZipRejectsTooManyEntries() throws IOException {
         var zip = zip(StandardCharsets.UTF_8, new String[] {"a", "b"});
-        var service = new ShareZipService(uploadService, 1_000, 10_000, 1);
+        var service = new ShareZipService(uploadService, tempDir, 10_000_000,
+            1_000, 10_000, 1);
 
         assertThrows(RuntimeException.class,
             () -> service.uploadZip("share001", "标题", filePart(zip)).block());
@@ -105,6 +113,23 @@ class ShareZipServiceTest {
     }
 
     private static int counter = 0;
+
+    private ShareZipService service() {
+        return new ShareZipService(uploadService, tempDir, 10_000_000,
+            1_000_000, 10_000_000, 100);
+    }
+
+    @Test
+    void uploadZipRejectsOversizedArchive() throws IOException {
+        var zip = zip(StandardCharsets.UTF_8, new String[] {"a.txt"});
+        var service = new ShareZipService(uploadService, tempDir, 10,
+            1_000_000, 10_000_000, 100);
+
+        assertThrows(ResponseStatusException.class,
+            () -> service.uploadZip("share001", "标题", filePart(zip)).block());
+        verify(uploadService, never()).upload(anyString(), any(), anyString(),
+            any(Flux.class), any());
+    }
 
     private static byte[] zip(Charset charset, String[] names) throws IOException {
         var out = new ByteArrayOutputStream();

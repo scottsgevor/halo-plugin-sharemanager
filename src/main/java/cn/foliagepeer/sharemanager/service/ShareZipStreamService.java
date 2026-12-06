@@ -82,11 +82,18 @@ public class ShareZipStreamService {
                 zip.closeEntry();
             }
         } catch (Exception e) {
-            log.warn("ZIP 流式打包失败", e);
+            // 不打印完整 URL（预签名 URL 的 query 含凭证）
+            log.warn("ZIP 流式打包失败: {}", redact(e));
             sink.tryEmitError(e);
             return;
         }
         sink.tryEmitComplete();
+    }
+
+    static String redact(Throwable e) {
+        var message = e.getMessage() == null ? "" : e.getMessage();
+        message = message.replaceAll("\\?[^\\s\"']+", "?<redacted>");
+        return e.getClass().getSimpleName() + ": " + message;
     }
 
     private URI absolute(URI uri) {
@@ -170,6 +177,7 @@ public class ShareZipStreamService {
                 == Sinks.EmitResult.FAIL_OVERFLOW) {
                 if (System.nanoTime() > deadline) {
                     DataBufferUtils.release(dataBuffer);
+                    log.warn("ZIP 输出阻塞超时，可能客户端已断开");
                     throw new IllegalStateException("ZIP 输出阻塞超时");
                 }
                 try {
