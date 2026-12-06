@@ -18,15 +18,32 @@ export interface ShareAttributes {
   enabled: boolean
 }
 
+export interface PolicyOption {
+  name: string
+  displayName: string
+}
+
 export interface SharePrefixConfig {
   sharePrefix: string
   configuredPrefix: string
   valid: boolean
+  attachmentPolicy: string
+  availablePolicies: PolicyOption[]
 }
 
 export async function getConfig(): Promise<SharePrefixConfig> {
   const { data } = await axiosInstance.get(`${CONSOLE_API}/config`)
   return data
+}
+
+export async function saveAttachmentPolicy(
+  sharePrefix: string,
+  attachmentPolicyName: string,
+): Promise<void> {
+  await axiosInstance.put(
+    '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config',
+    { basic: { sharePrefix, attachmentPolicyName } },
+  )
 }
 
 export async function getMyUiPermissions(): Promise<string[]> {

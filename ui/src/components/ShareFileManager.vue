@@ -125,7 +125,7 @@ async function onAttachmentSelect(attachments: AttachmentLike[]) {
     return
   }
   uploading.value = true
-  progressLabel.value = `正在导入 ${names.length} 个附件…`
+  progressLabel.value = `正在关联 ${names.length} 个附件…`
   try {
     await importAttachments(props.shareName, names)
     Toast.success('附件已导入')
@@ -139,11 +139,14 @@ async function onAttachmentSelect(attachments: AttachmentLike[]) {
 }
 
 function confirmRemove(item: ShareItem) {
+  const isReference = item.sourceType === 'ATTACHMENT'
   Dialog.warning({
-    title: '删除文件',
-    description: `确定从分享中移除「${item.path}」吗？`,
+    title: isReference ? '移除引用' : '删除文件',
+    description: isReference
+      ? `确定从分享中移除「${item.path}」的引用吗？原附件仍会保留在附件库。`
+      : `确定从分享中移除「${item.path}」吗？该文件将从附件库删除。`,
     confirmType: 'danger',
-    confirmText: '删除',
+    confirmText: isReference ? '移除' : '删除',
     cancelText: '取消',
     onConfirm: async () => {
       try {
