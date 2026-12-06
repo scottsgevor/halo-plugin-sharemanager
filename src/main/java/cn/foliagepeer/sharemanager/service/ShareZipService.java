@@ -97,7 +97,8 @@ public class ShareZipService {
         if (cleanupTask != null && !cleanupTask.isDisposed()) {
             return;
         }
-        cleanupTask = Schedulers.parallel().schedulePeriodically(
+        // 磁盘 IO 不使用 parallel 调度器，避免阻塞 CPU 密集任务（如限速器清理）
+        cleanupTask = Schedulers.boundedElastic().schedulePeriodically(
             () -> cleanupStaleTempFiles()
                 .subscribe(null, e -> log.warn("清理 ZIP 临时文件失败", e)),
             0, 6, TimeUnit.HOURS);

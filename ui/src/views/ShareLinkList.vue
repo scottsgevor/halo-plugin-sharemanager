@@ -104,12 +104,17 @@ async function ensureConfig() {
     return
   }
   initialized.value = true
-  try {
-    applyConfig(await getConfig())
-  } catch (e) {
+  // 配置与权限互不依赖，并行请求减少首屏一次串行往返
+  const [config, manage] = await Promise.all([
+    getConfig().catch(() => null),
+    resolveCanManage(),
+  ])
+  if (config) {
+    applyConfig(config)
+  } else {
     sharePrefix.value = 'share'
   }
-  canManage.value = await resolveCanManage()
+  canManage.value = manage
 }
 
 /**

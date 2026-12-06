@@ -9,10 +9,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -25,6 +25,7 @@ import run.halo.app.extension.ConfigMap;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.plugin.ReactiveSettingFetcher;
+import tools.jackson.databind.json.JsonMapper;
 
 class ShareSettingsServiceTest {
 
@@ -49,15 +50,17 @@ class ShareSettingsServiceTest {
             "{\"sharePrefix\":\"public/share\",\"attachmentPolicyName\":\"old\"}");
         when(client.update(any(ConfigMap.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "public/share", "new-policy");
 
         service.updateAttachmentPolicy("new-policy").block();
 
         var captor = ArgumentCaptor.forClass(ConfigMap.class);
-        verify(client).update(captor.capture());
-        var saved = new ObjectMapper().readTree(
-            captor.getValue().getData().get("basic"));
-        assertEquals("public/share", saved.get("sharePrefix").asText());
-        assertEquals("new-policy", saved.get("attachmentPolicyName").asText());
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertEquals("public/share", saved.get("sharePrefix").asString());
+        assertEquals("new-policy", saved.get("attachmentPolicyName").asString());
+        // 缓存来自 refresh()（settingFetcher 单一数据源），而非直接 set
+        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
         assertEquals("new-policy", service.currentAttachmentPolicyName());
     }
 
@@ -70,16 +73,17 @@ class ShareSettingsServiceTest {
         stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
         when(client.update(any(ConfigMap.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "share", null);
 
         service.updateAttachmentPolicy(" ").block();
 
         verify(client, never()).fetch(eq(Policy.class), anyString());
         var captor = ArgumentCaptor.forClass(ConfigMap.class);
         verify(client).update(captor.capture());
-        var saved = new ObjectMapper().readTree(
-            captor.getValue().getData().get("basic"));
-        assertEquals("share", saved.get("sharePrefix").asText());
-        assertEquals("", saved.get("attachmentPolicyName").asText());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertEquals("share", saved.get("sharePrefix").asString());
+        assertEquals("", saved.get("attachmentPolicyName").asString());
+        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
         assertNull(service.currentAttachmentPolicyName());
     }
 
@@ -130,6 +134,17 @@ class ShareSettingsServiceTest {
         configMap.setData(new HashMap<>(Map.of("basic", basicJson)));
         when(client.fetch(ConfigMap.class, "plugin-sharemanager-config"))
             .thenReturn(Mono.just(configMap));
+    }
+
+    private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
+                                    String attachmentPolicyName) {
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                sharePrefix, attachmentPolicyName)));
+    }
+
+    private static JsonMapper jsonMapper() {
+        return JsonMapper.builder().build();
     }
 
     private static Policy policy(String name) {

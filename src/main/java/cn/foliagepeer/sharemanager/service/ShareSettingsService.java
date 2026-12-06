@@ -1,9 +1,6 @@
 package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Locale;
@@ -27,6 +24,9 @@ import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.plugin.PluginConfigUpdatedEvent;
 import run.halo.app.plugin.ReactiveSettingFetcher;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 分享前缀设置：校验、缓存与热刷新。
@@ -46,7 +46,7 @@ public class ShareSettingsService {
 
     private static final PathPatternParser PATH_PATTERN_PARSER = PathPatternParser.defaultInstance;
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
     private final ReactiveSettingFetcher settingFetcher;
 
@@ -132,8 +132,9 @@ public class ShareSettingsService {
      * 更新存储策略到插件设置 ConfigMap。
      *
      * <p>只覆盖 basic 组内的 attachmentPolicyName，保留 sharePrefix 等其他字段；
-     * 空字符串表示清除配置。ConfigMap 变更后 Halo 的 watcher 会异步发出
-     * PluginConfigUpdatedEvent，此处先同步更新本地缓存，保证保存后的读取立即可见。
+     * 空字符串表示清除配置。写入后统一通过 {@link #refresh()} 从 ConfigMap
+     * 重新读取，保证缓存只有 settingFetcher 一个数据源，避免并发保存时
+     * 「直接 set」与 watcher 刷新乱序。
      */
     public Mono<Void> updateAttachmentPolicy(String attachmentPolicyName) {
         var value = attachmentPolicyName == null ? "" : attachmentPolicyName.trim();
@@ -154,8 +155,7 @@ public class ShareSettingsService {
                     return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
                         || simpleName.contains("AlreadyExists");
                 }))
-            .then(Mono.fromRunnable(() ->
-                attachmentPolicy.set(value.isEmpty() ? null : value)));
+            .then(Mono.defer(this::refresh));
     }
 
     private Mono<Void> writeAttachmentPolicy(String value) {
@@ -205,7 +205,7 @@ public class ShareSettingsService {
             if (node != null && node.isObject()) {
                 return (ObjectNode) node;
             }
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             log.warn("插件设置 basic 组不是合法 JSON，将重建");
         }
         return MAPPER.createObjectNode();
@@ -214,7 +214,7 @@ public class ShareSettingsService {
     private static String toJson(ObjectNode node) {
         try {
             return MAPPER.writeValueAsString(node);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("序列化插件设置失败", e);
         }
     }

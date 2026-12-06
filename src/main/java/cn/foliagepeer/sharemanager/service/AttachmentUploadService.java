@@ -22,6 +22,7 @@ import run.halo.app.core.extension.service.AttachmentService;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
+import run.halo.app.extension.index.query.Queries;
 
 /**
  * 分享文件上传：统一落入 Halo 附件库（按分享隔离的隐藏 Group + 全局存储策略）。
@@ -148,8 +149,9 @@ public class AttachmentUploadService {
      * 删除分享下的全部上传附件（按 label 查询，并二次校验 Group 隔离）与 Group 本身。
      * 仅本插件上传（UPLOADED）的附件会被打 label 并进入分享 Group；ATTACHMENT 引用不受影响。
      *
-     * <p>label 查询为空时回退为一次按 Group 的全表扫描，兜底 label 机制上线前或
-     * label 写入失败的存量附件，避免 Group 删除后附件残留。
+     * <p>label 查询为空时，按 {@code spec.groupName} 字段索引做一次精确查询兜底
+     * label 机制上线前或 label 写入失败的存量附件；仅当字段查询失败（例如索引
+     * 未注册）时才回退全表扫描，避免删除空分享时为每次删除扫描整个附件库。
      */
     public Mono<Void> deleteShareAttachmentsAndGroup(String shareName) {
         var groupName = groupName(shareName);
@@ -165,8 +167,7 @@ public class AttachmentUploadService {
                 if (!labeled.isEmpty()) {
                     return Flux.fromIterable(labeled);
                 }
-                return client.listAll(Attachment.class, new ListOptions(), Sort.unsorted())
-                    .filter(attachment -> belongsToGroup(attachment, groupName));
+                return attachmentsByGroup(groupName);
             })
             .concatMap(client::delete)
             .onErrorResume(e -> {
@@ -180,6 +181,22 @@ public class AttachmentUploadService {
                     return Mono.empty();
                 })
                 .then());
+    }
+
+    private Flux<Attachment> attachmentsByGroup(String groupName) {
+        return Flux.defer(() -> {
+                var groupOptions = ListOptions.builder()
+                    .fieldQuery(Queries.equal("spec.groupName", groupName))
+                    .build();
+                return client.listAll(Attachment.class, groupOptions, Sort.unsorted())
+                    .filter(attachment -> belongsToGroup(attachment, groupName));
+            })
+            .onErrorResume(e -> {
+                log.warn("按 Group 字段查询附件失败，回退全表扫描: {}", groupName, e);
+                return Flux.defer(() -> client.listAll(Attachment.class, new ListOptions(),
+                        Sort.unsorted()))
+                    .filter(attachment -> belongsToGroup(attachment, groupName));
+            });
     }
 
     private static boolean belongsToGroup(Attachment attachment, String groupName) {
