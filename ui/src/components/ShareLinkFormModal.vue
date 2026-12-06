@@ -205,7 +205,7 @@ async function save() {
         label="链接标识（Slug）"
         placeholder="留空自动生成（8 位随机字符）"
         help="留空自动生成，支持 2-64 位字母、数字、- 和 _"
-        validation="matches:/^([a-zA-Z0-9_-]{2,64})?$/"
+        validation="length:2,64|matches:/^[a-zA-Z0-9_-]+$/"
         validation-visibility="live"
       />
       <div
@@ -235,7 +235,7 @@ async function save() {
           isEdit && currentPassword ? '留空则保持不变' : '留空自动生成'
         "
         help="4-8 位字母或数字，区分大小写；留空由服务端生成"
-        validation="matches:/^([a-zA-Z0-9]{4,8})?$/"
+        validation="length:4,8|matches:/^[a-zA-Z0-9]+$/"
         validation-visibility="live"
       />
       <div
