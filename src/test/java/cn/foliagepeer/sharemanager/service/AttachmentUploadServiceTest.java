@@ -232,7 +232,7 @@ class AttachmentUploadServiceTest {
     }
 
     @Test
-    void retainShareAttachmentsContinuesWhenSingleReleaseFails() {
+    void retainShareAttachmentsKeepsGroupWhenSingleReleaseFails() {
         var failing = shareAttachment("att-a", "share001");
         var ok = shareAttachment("att-b", "share001");
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
@@ -242,17 +242,14 @@ class AttachmentUploadServiceTest {
         when(client.fetch(Attachment.class, "att-b")).thenReturn(Mono.just(ok));
         when(client.update(any(Attachment.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        var group = group("share-share001");
-        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
-        when(client.delete(any(Group.class)))
-            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
         service.retainShareAttachmentsAndDeleteGroup("share001").block();
 
         assertNull(ok.getSpec().getGroupName());
         assertEquals("true", ok.getMetadata().getLabels()
             .get(ShareManagerConstants.LABEL_SHARE_RETAINED));
-        verify(client).delete(group);
+        // 有附件保留失败时不得删除 Group，避免其成为孤儿
+        verify(client, never()).delete(any(Group.class));
     }
 
     @Test
