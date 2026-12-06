@@ -54,19 +54,26 @@ public class ShareZipStreamService {
     public record ResolvedItem(String path, URI uri) {
     }
 
-    public boolean tryAcquireSlot() {
-        return slots.tryAcquire();
+    /** 并发 ZIP 槽位耗尽。 */
+    public static class SlotUnavailableException extends IllegalStateException {
+
+        public SlotUnavailableException(String message) {
+            super(message);
+        }
     }
 
-    public void releaseSlot() {
-        slots.release();
-    }
-
+    /**
+     * 创建 ZIP 流。并发槽位在创建时获取、在流结束/取消时释放；
+     * 槽位耗尽时同步抛出 {@link IllegalStateException}，由调用方转为 429。
+     */
     public Flux<DataBuffer> zipFlux(List<ResolvedItem> items) {
+        if (!slots.tryAcquire()) {
+            throw new SlotUnavailableException("打包任务繁忙");
+        }
         var sink = Sinks.many().unicast()
             .<DataBuffer>onBackpressureBuffer(new ArrayBlockingQueue<>(16));
         Schedulers.boundedElastic().schedule(() -> writeZip(items, sink));
-        return sink.asFlux().doFinally(signal -> releaseSlot());
+        return sink.asFlux().doFinally(signal -> slots.release());
     }
 
     private void writeZip(List<ResolvedItem> items, Sinks.Many<DataBuffer> sink) {
