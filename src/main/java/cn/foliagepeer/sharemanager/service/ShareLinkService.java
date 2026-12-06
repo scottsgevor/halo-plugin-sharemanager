@@ -46,8 +46,6 @@ public class ShareLinkService {
 
     private final ShareStatsService statsService;
 
-    private final ShareFileStorage fileStorage;
-
     private final AttachmentUploadService attachmentUploadService;
 
     private final Semaphore slugLock = new Semaphore(1);
@@ -55,12 +53,10 @@ public class ShareLinkService {
     public ShareLinkService(ReactiveExtensionClient client,
         ShareTokenService tokenService,
         ShareStatsService statsService,
-        ShareFileStorage fileStorage,
         AttachmentUploadService attachmentUploadService) {
         this.client = client;
         this.tokenService = tokenService;
         this.statsService = statsService;
-        this.fileStorage = fileStorage;
         this.attachmentUploadService = attachmentUploadService;
     }
 
@@ -227,10 +223,6 @@ public class ShareLinkService {
                     return attachmentUploadService
                         .deleteAttachment(item.getAttachmentName());
                 }
-                if (item.getAttachmentName() == null && item.getId() != null) {
-                    // 过渡期：L2 之前落盘的本地文件
-                    return fileStorage.deleteItemFile(shareName, item.getId());
-                }
                 return Mono.empty();
             })
             .onErrorResume(e -> {
@@ -269,9 +261,6 @@ public class ShareLinkService {
             && item.getAttachmentName() != null) {
             return attachmentUploadService.deleteAttachment(item.getAttachmentName());
         }
-        if (item.getAttachmentName() == null && item.getId() != null) {
-            return fileStorage.deleteItemFile(shareName, item.getId());
-        }
         return Mono.empty();
     }
 
@@ -279,7 +268,6 @@ public class ShareLinkService {
         return findByName(name)
             .flatMap(link -> client.delete(link)
                 .then(attachmentUploadService.deleteShareGroup(name))
-                .then(fileStorage.deleteShareDir(name))
                 .then(statsService.deleteStats(name)));
     }
 

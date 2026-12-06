@@ -15,7 +15,6 @@ import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
@@ -41,8 +40,6 @@ class ShareLinkServiceTest {
 
     private ShareTokenService tokenService;
 
-    private ShareFileStorage fileStorage;
-
     private AttachmentUploadService attachmentUploadService;
 
     private ShareLinkService service;
@@ -51,54 +48,27 @@ class ShareLinkServiceTest {
     void setUp() {
         client = mock(ReactiveExtensionClient.class);
         tokenService = new ShareTokenService(() -> tempDir);
-        fileStorage = new ShareFileStorage(() -> tempDir);
         attachmentUploadService = mock(AttachmentUploadService.class);
         service = new ShareLinkService(client, tokenService,
-            mock(ShareStatsService.class), fileStorage, attachmentUploadService);
-    }
-
-    @Test
-    void appendItemsFailureCleansOrphanFiles() throws Exception {
-        when(client.fetch(ShareLink.class, "missing")).thenReturn(Mono.empty());
-        var orphan = fileStorage.itemFile("missing", "item0001");
-        Files.createDirectories(orphan.getParent());
-        Files.writeString(orphan, "orphan");
-        var item = new ShareLink.Item();
-        item.setId("item0001");
-        item.setPath("a.txt");
-
-        var error = assertThrows(ResponseStatusException.class,
-            () -> service.appendItems("missing", List.of(item)).block());
-
-        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
-        assertFalse(Files.exists(orphan));
+            mock(ShareStatsService.class), attachmentUploadService);
     }
 
     @Test
     void appendItemsFailureDeletesUploadedAttachment() {
         when(client.fetch(ShareLink.class, "missing2")).thenReturn(Mono.empty());
         when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.empty());
-        var item = new ShareLink.Item();
-        item.setId("item0004");
-        item.setPath("a.txt");
-        item.setSourceType(ShareLink.SourceType.UPLOADED);
-        item.setAttachmentName("att-1");
+        var item = uploadedItem("item0004", "att-1");
 
-        assertThrows(ResponseStatusException.class,
+        var error = assertThrows(ResponseStatusException.class,
             () -> service.appendItems("missing2", List.of(item)).block());
 
+        assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
         verify(attachmentUploadService).deleteAttachment("att-1");
     }
 
     @Test
-    void appendItemsKeepsFilesAlreadyCommittedToSpec() throws Exception {
-        var item = new ShareLink.Item();
-        item.setId("item0002");
-        item.setPath("keep.txt");
-        var file = fileStorage.itemFile("share0009", "item0002");
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, "committed");
-
+    void appendItemsKeepsAttachmentsAlreadyCommittedToSpec() {
+        var item = uploadedItem("item0002", "att-2");
         var link = sampleLink("share0009");
         when(client.fetch(ShareLink.class, "share0009"))
             .thenAnswer(invocation -> Mono.just(link));
@@ -108,27 +78,22 @@ class ShareLinkServiceTest {
         var error = assertThrows(RuntimeException.class,
             () -> service.appendItems("share0009", List.of(item)).block());
         assertTrue(error.getClass().getSimpleName().contains("RetryExhausted"));
-        assertTrue(Files.exists(file));
+        verify(attachmentUploadService, never()).deleteAttachment("att-2");
     }
 
     @Test
-    void appendItemsDeletesFilesNeverCommittedToSpec() throws Exception {
-        var item = new ShareLink.Item();
-        item.setId("item0003");
-        item.setPath("orphan.txt");
-        var file = fileStorage.itemFile("share0010", "item0003");
-        Files.createDirectories(file.getParent());
-        Files.writeString(file, "orphan");
-
+    void appendItemsDeletesUncommittedUploadedAttachment() {
+        var item = uploadedItem("item0003", "att-3");
         when(client.fetch(ShareLink.class, "share0010"))
             .thenAnswer(invocation -> Mono.just(sampleLink("share0010")));
         when(client.update(any(ShareLink.class)))
             .thenThrow(new FakeOptimisticLockException("simulated conflict"));
+        when(attachmentUploadService.deleteAttachment("att-3")).thenReturn(Mono.empty());
 
         var error = assertThrows(RuntimeException.class,
             () -> service.appendItems("share0010", List.of(item)).block());
         assertTrue(error.getClass().getSimpleName().contains("RetryExhausted"));
-        assertFalse(Files.exists(file));
+        verify(attachmentUploadService).deleteAttachment("att-3");
     }
 
     @Test
@@ -250,6 +215,15 @@ class ShareLinkServiceTest {
         var plain = tokenService.decryptPassword(updated.getSpec().getPasswordEnc());
         assertEquals(tokenService.fingerprint(plain),
             updated.getSpec().getPasswordFingerprint());
+    }
+
+    private ShareLink.Item uploadedItem(String id, String attachmentName) {
+        var item = new ShareLink.Item();
+        item.setId(id);
+        item.setPath("a.txt");
+        item.setSourceType(ShareLink.SourceType.UPLOADED);
+        item.setAttachmentName(attachmentName);
+        return item;
     }
 
     private ShareLink sampleLink(String name) {
