@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -41,6 +42,8 @@ class ShareZipServiceTest {
 
     private AttachmentUploadService uploadService;
 
+    private final AtomicInteger counter = new AtomicInteger();
+
     @BeforeEach
     void setUp() {
         uploadService = mock(AttachmentUploadService.class);
@@ -52,7 +55,7 @@ class ShareZipServiceTest {
         when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
             any())).thenAnswer(invocation -> {
                 Flux<DataBuffer> content = invocation.getArgument(3);
-                return content.then(Mono.just(attachment("att-" + counter++)));
+                return content.then(Mono.just(attachment("att-" + counter.getAndIncrement())));
             });
 
         var service = service();
@@ -111,8 +114,6 @@ class ShareZipServiceTest {
         verify(uploadService, never()).upload(anyString(), any(), anyString(),
             any(Flux.class), any());
     }
-
-    private static int counter = 0;
 
     private ShareZipService service() {
         return new ShareZipService(uploadService, tempDir, 10_000_000,
