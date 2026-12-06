@@ -16,6 +16,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -263,7 +265,7 @@ class AttachmentUploadServiceTest {
 
     @Test
     void cleanupOrphanAttachmentsKeepsAttachmentsOfExistingShare() {
-        var a1 = orphanCandidate("att-a", "shareExists");
+        var a1 = aged(orphanCandidate("att-a", "shareExists"), Duration.ofHours(25));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
         when(client.fetch(ShareLink.class, "shareExists"))
@@ -277,7 +279,7 @@ class AttachmentUploadServiceTest {
 
     @Test
     void cleanupOrphanAttachmentsDeletesWhenShareMissing() {
-        var a1 = orphanCandidate("att-a", "shareGone");
+        var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(25));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
         when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
@@ -292,7 +294,7 @@ class AttachmentUploadServiceTest {
 
     @Test
     void cleanupOrphanAttachmentsSkipsRetainedAttachments() {
-        var a1 = orphanCandidate("att-a", "shareGone");
+        var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(25));
         a1.getMetadata().getLabels()
             .put(ShareManagerConstants.LABEL_SHARE_RETAINED, "true");
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
@@ -307,7 +309,7 @@ class AttachmentUploadServiceTest {
 
     @Test
     void cleanupOrphanAttachmentsSkipsWhenShareLookupFails() {
-        var a1 = orphanCandidate("att-a", "shareErr");
+        var a1 = aged(orphanCandidate("att-a", "shareErr"), Duration.ofHours(25));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
         when(client.fetch(ShareLink.class, "shareErr"))
@@ -346,6 +348,59 @@ class AttachmentUploadServiceTest {
             when(client.fetch(Attachment.class, attachment.getMetadata().getName()))
                 .thenReturn(Mono.just(attachment));
         }
+    }
+
+    @Test
+    void retainShareAttachmentsKeepsGroupWhenUpdatesKeepConflicting() {
+        var a1 = shareAttachment("att-a", "share001");
+        var a2 = shareAttachment("att-b", "share001");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1, a2));
+        when(client.fetch(Attachment.class, "att-a")).thenReturn(Mono.just(a1));
+        when(client.fetch(Attachment.class, "att-b")).thenReturn(Mono.just(a2));
+        when(client.update(any(Attachment.class)))
+            .thenThrow(new FakeOptimisticLockException("simulated conflict"));
+
+        service.retainShareAttachmentsAndDeleteGroup("share001").block();
+
+        verify(client, never()).delete(any(Group.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsSkipsRecentAttachments() {
+        var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(1));
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).fetch(eq(ShareLink.class), anyString());
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsSkipsMissingCreationTimestamp() {
+        var a1 = orphanCandidate("att-a", "shareGone");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    static class FakeOptimisticLockException extends RuntimeException {
+
+        FakeOptimisticLockException(String message) {
+            super(message);
+        }
+    }
+
+    private static Attachment aged(Attachment attachment, Duration age) {
+        attachment.getMetadata().setCreationTimestamp(Instant.now().minus(age));
+        return attachment;
     }
 
     private static Attachment shareAttachment(String name, String shareName) {

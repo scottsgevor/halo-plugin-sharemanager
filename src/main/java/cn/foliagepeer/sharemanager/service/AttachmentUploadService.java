@@ -4,8 +4,10 @@ import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.util.Ids;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -33,6 +35,8 @@ import run.halo.app.extension.index.query.Queries;
 public class AttachmentUploadService {
 
     public static final String GROUP_PREFIX = "share-";
+
+    private static final Duration ORPHAN_MIN_AGE = Duration.ofHours(24);
 
     private final AttachmentService attachmentService;
 
@@ -185,20 +189,27 @@ public class AttachmentUploadService {
      */
     public Mono<Void> retainShareAttachmentsAndDeleteGroup(String shareName) {
         var groupName = groupName(shareName);
+        var failed = new AtomicInteger();
         return attachmentsOfShare(shareName)
             .concatMap(attachment -> releaseFromGroup(attachment)
+                .doOnError(e -> failed.incrementAndGet())
                 .onErrorResume(e -> {
-                    log.warn("保留附件失败，继续处理: {}",
-                        attachment.getMetadata().getName(), e);
+                    log.warn("保留附件失败: {}", attachment.getMetadata().getName(), e);
                     return Mono.empty();
                 }))
             .collectList()
-            .doOnNext(released -> {
+            .flatMap(released -> {
+                if (failed.get() > 0) {
+                    // 仍有附件指向该 Group：保留 Group，避免附件成为孤儿后被扫描删除
+                    log.warn("{} 个附件保留失败，保留附件组 {} 以免附件成为孤儿",
+                        failed.get(), groupName);
+                    return Mono.empty();
+                }
                 if (!released.isEmpty()) {
                     log.info("保留 {} 个分享附件并解除分组: {}", released.size(), groupName);
                 }
-            })
-            .then(deleteGroup(groupName));
+                return deleteGroup(groupName);
+            });
     }
 
     /** 保留单个附件：解除分组、移除分享 label 并打保留标记。 */
@@ -260,6 +271,7 @@ public class AttachmentUploadService {
             .build();
         return client.listAll(Attachment.class, options, Sort.unsorted())
             .filter(attachment -> !isRetained(attachment))
+            .filter(AttachmentUploadService::isOldEnough)
             .concatMap(this::deleteIfShareGone)
             .filter(Boolean::booleanValue)
             .count()
@@ -302,6 +314,12 @@ public class AttachmentUploadService {
                 }
                 return attachmentsByGroup(groupName);
             });
+    }
+
+    private static boolean isOldEnough(Attachment attachment) {
+        var created = attachment.getMetadata().getCreationTimestamp();
+        // creationTimestamp 缺失时保守跳过，避免误删在途附件
+        return created != null && created.isBefore(Instant.now().minus(ORPHAN_MIN_AGE));
     }
 
     private static boolean isRetained(Attachment attachment) {
