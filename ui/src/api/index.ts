@@ -37,13 +37,15 @@ export async function getConfig(): Promise<SharePrefixConfig> {
 }
 
 export async function saveAttachmentPolicy(
-  sharePrefix: string,
   attachmentPolicyName: string,
 ): Promise<void> {
-  await axiosInstance.put(
-    '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config',
-    { basic: { sharePrefix, attachmentPolicyName } },
-  )
+  // json-config 为全量替换语义：先读取当前配置，仅覆盖 attachmentPolicyName，
+  // 避免用本地缓存的 sharePrefix 静默回滚设置页刚修改的前缀
+  const url = '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config'
+  const { data } = await axiosInstance.get(url)
+  const current = data || {}
+  const basic = { ...(current.basic || {}), attachmentPolicyName }
+  await axiosInstance.put(url, { ...current, basic })
 }
 
 export async function getMyUiPermissions(): Promise<string[]> {
