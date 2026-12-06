@@ -44,7 +44,10 @@ class ShareZipServiceTest {
     void uploadZipUploadsEntriesWithDedup() throws IOException {
         var zip = zip(StandardCharsets.UTF_8, new String[] {"文档/a.txt", "文档//a.txt", "b.md"});
         when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
-            any())).thenAnswer(invocation -> Mono.just(attachment("att-" + counter++)));
+            any())).thenAnswer(invocation -> {
+                Flux<DataBuffer> content = invocation.getArgument(3);
+                return content.then(Mono.just(attachment("att-" + counter++)));
+            });
 
         var service = new ShareZipService(uploadService);
         var items = service.uploadZip("share001", "标题", filePart(zip)).block();
