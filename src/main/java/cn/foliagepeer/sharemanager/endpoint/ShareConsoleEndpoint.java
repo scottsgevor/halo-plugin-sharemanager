@@ -161,7 +161,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     }
 
     public record ItemVo(String id, String path, Long size, String mediaType,
-                         String sourceType, String sourceName) {
+                         String sourceType, String sourceName, String attachmentName,
+                         String policyName) {
     }
 
     public record ShareDetailVo(String name, String title, String description, String slug,
@@ -178,7 +179,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 .map(item -> new ItemVo(item.getId(), item.getPath(), item.getSize(),
                     item.getMediaType(),
                     item.getSourceType() == null ? null : item.getSourceType().name(),
-                    item.getSourceName()))
+                    item.getSourceName(), item.getAttachmentName(), item.getPolicyName()))
                 .toList();
         return new ShareDetailVo(base.name(), base.title(), base.description(), base.slug(),
             base.passwordEnabled(), base.password(), base.expiresAt(), base.enabled(),
