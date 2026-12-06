@@ -36,7 +36,7 @@
 
 1. 从 Releases 下载 `plugin-sharemanager-*.jar`
 2. Halo 控制台 → 插件 → 安装 → 上传 JAR 并启用
-3. 「工具 → 文件分享管理」开始创建分享
+3. 「内容 → 文件分享管理」开始创建分享
 
 ## API 约定
 
