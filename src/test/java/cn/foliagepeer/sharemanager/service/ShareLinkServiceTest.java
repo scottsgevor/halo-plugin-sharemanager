@@ -56,7 +56,7 @@ class ShareLinkServiceTest {
     @Test
     void appendItemsFailureDeletesUploadedAttachment() {
         when(client.fetch(ShareLink.class, "missing2")).thenReturn(Mono.empty());
-        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.empty());
+        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(true));
         var item = uploadedItem("item0004", "att-1");
 
         var error = assertThrows(ResponseStatusException.class,
@@ -88,7 +88,7 @@ class ShareLinkServiceTest {
             .thenAnswer(invocation -> Mono.just(sampleLink("share0010")));
         when(client.update(any(ShareLink.class)))
             .thenThrow(new FakeOptimisticLockException("simulated conflict"));
-        when(attachmentUploadService.deleteAttachment("att-3")).thenReturn(Mono.empty());
+        when(attachmentUploadService.deleteAttachment("att-3")).thenReturn(Mono.just(true));
 
         var error = assertThrows(RuntimeException.class,
             () -> service.appendItems("share0010", List.of(item)).block());
