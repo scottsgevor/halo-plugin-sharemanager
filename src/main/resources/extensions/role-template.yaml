@@ -41,6 +41,9 @@ rules:
       - sharelinks/stats
       - config
     verbs: ["get", "list", "create", "update", "delete"]
+  - apiGroups: ["storage.halo.run"]
+    resources: ["attachments", "policies", "groups"]
+    verbs: ["get", "list", "create", "delete"]
 ---
 apiVersion: v1alpha1
 kind: Role

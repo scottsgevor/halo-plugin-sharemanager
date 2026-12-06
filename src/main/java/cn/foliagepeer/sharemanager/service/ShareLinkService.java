@@ -48,16 +48,20 @@ public class ShareLinkService {
 
     private final ShareFileStorage fileStorage;
 
+    private final AttachmentUploadService attachmentUploadService;
+
     private final Semaphore slugLock = new Semaphore(1);
 
     public ShareLinkService(ReactiveExtensionClient client,
         ShareTokenService tokenService,
         ShareStatsService statsService,
-        ShareFileStorage fileStorage) {
+        ShareFileStorage fileStorage,
+        AttachmentUploadService attachmentUploadService) {
         this.client = client;
         this.tokenService = tokenService;
         this.statsService = statsService;
         this.fileStorage = fileStorage;
+        this.attachmentUploadService = attachmentUploadService;
     }
 
     public record CreateRequest(String title, String description, Boolean passwordEnabled,
@@ -211,13 +215,24 @@ public class ShareLinkService {
                     log.warn("清理前读取分享失败，跳过清理: {}", name, lookupError);
                     return Mono.just(List.<ShareLink.Item>of());
                 })
-                .flatMap(orphans -> cleanupOrphanFiles(name, orphans))
+                .flatMap(orphans -> cleanupOrphanItems(name, orphans))
                 .then(Mono.error(e)));
     }
 
-    private Mono<Void> cleanupOrphanFiles(String shareName, List<ShareLink.Item> items) {
+    private Mono<Void> cleanupOrphanItems(String shareName, List<ShareLink.Item> items) {
         return Flux.fromIterable(items)
-            .concatMap(item -> fileStorage.deleteItemFile(shareName, item.getId()))
+            .concatMap(item -> {
+                if (item.getSourceType() == ShareLink.SourceType.UPLOADED
+                    && item.getAttachmentName() != null) {
+                    return attachmentUploadService
+                        .deleteAttachment(item.getAttachmentName());
+                }
+                if (item.getAttachmentName() == null && item.getId() != null) {
+                    // 过渡期：L2 之前落盘的本地文件
+                    return fileStorage.deleteItemFile(shareName, item.getId());
+                }
+                return Mono.empty();
+            })
             .onErrorResume(e -> {
                 log.warn("清理孤儿文件失败: {}", shareName, e);
                 return Mono.empty();
@@ -229,15 +244,19 @@ public class ShareLinkService {
         return retryConflict(() -> findByName(name).flatMap(link -> {
             var items = new ArrayList<>(link.getSpec().getItems() == null
                 ? List.<ShareLink.Item>of() : link.getSpec().getItems());
-            var removed = items.removeIf(item -> itemId.equals(item.getId()));
-            if (!removed) {
+            var target = items.stream()
+                .filter(item -> itemId.equals(item.getId()))
+                .findFirst()
+                .orElse(null);
+            if (target == null) {
                 return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                     "文件不存在"));
             }
+            items.remove(target);
             link.getSpec().setItems(items);
-            return client.update(link);
-        })).flatMap(updated -> fileStorage.deleteItemFile(name, itemId)
-            .then(statsService.deleteFileStat(name, itemId))
+            return client.update(link)
+                .flatMap(updated -> cleanupRemovedItem(name, target).thenReturn(updated));
+        })).flatMap(updated -> statsService.deleteFileStat(name, itemId)
             .onErrorResume(e -> {
                 log.warn("清理文件统计失败: {}-{}", name, itemId, e);
                 return Mono.empty();
@@ -245,11 +264,23 @@ public class ShareLinkService {
             .thenReturn(updated));
     }
 
+    private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
+        if (item.getSourceType() == ShareLink.SourceType.UPLOADED
+            && item.getAttachmentName() != null) {
+            return attachmentUploadService.deleteAttachment(item.getAttachmentName());
+        }
+        if (item.getAttachmentName() == null && item.getId() != null) {
+            return fileStorage.deleteItemFile(shareName, item.getId());
+        }
+        return Mono.empty();
+    }
+
     public Mono<Void> delete(String name) {
         return findByName(name)
-            .flatMap(client::delete)
-            .then(fileStorage.deleteShareDir(name))
-            .then(statsService.deleteStats(name));
+            .flatMap(link -> client.delete(link)
+                .then(attachmentUploadService.deleteShareGroup(name))
+                .then(fileStorage.deleteShareDir(name))
+                .then(statsService.deleteStats(name)));
     }
 
     public record FingerprintMigrationResult(long scanned, long migrated, long failed) {

@@ -1,0 +1,148 @@
+package cn.foliagepeer.sharemanager.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.MediaType;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.endpoint.SimpleFilePart;
+import run.halo.app.extension.Metadata;
+
+class ShareZipServiceTest {
+
+    private AttachmentUploadService uploadService;
+
+    @BeforeEach
+    void setUp() {
+        uploadService = mock(AttachmentUploadService.class);
+    }
+
+    @Test
+    void uploadZipUploadsEntriesWithDedup() throws IOException {
+        var zip = zip(StandardCharsets.UTF_8, new String[] {"文档/a.txt", "文档//a.txt", "b.md"});
+        when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
+            any())).thenAnswer(invocation -> {
+                Flux<DataBuffer> content = invocation.getArgument(3);
+                return content.then(Mono.just(attachment("att-" + counter++)));
+            });
+
+        var service = new ShareZipService(uploadService);
+        var items = service.uploadZip("share001", "标题", filePart(zip)).block();
+
+        assertNotNull(items);
+        assertEquals(3, items.size());
+        assertEquals("文档/a.txt", items.get(0).getPath());
+        assertTrue(items.get(1).getPath().matches("文档/a-[a-z2-9]{8}\\.txt"),
+            items.get(1).getPath());
+        assertEquals("b.md", items.get(2).getPath());
+        assertEquals("att-0", items.get(0).getAttachmentName());
+        assertEquals(1L, items.get(0).getSize());
+    }
+
+    @Test
+    void uploadZipParsesGbkEntryNames() throws IOException {
+        var zip = zip(Charset.forName("GBK"), new String[] {"中文 文件.txt"});
+        when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
+            any())).thenReturn(Mono.just(attachment("att-gbk")));
+
+        var service = new ShareZipService(uploadService);
+        var items = service.uploadZip("share001", "标题", filePart(zip)).block();
+
+        assertNotNull(items);
+        assertEquals(1, items.size());
+        assertEquals("中文 文件.txt", items.get(0).getPath());
+    }
+
+    @Test
+    void uploadZipRejectsWhenEntryExceedsLimit() throws IOException {
+        var zip = zip(StandardCharsets.UTF_8, null, "big.bin", new byte[100]);
+        when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
+            any())).thenAnswer(invocation -> {
+                Flux<DataBuffer> content = invocation.getArgument(3);
+                return content.then(Mono.just(attachment("att-big")));
+            });
+        when(uploadService.cleanup(any())).thenReturn(Mono.empty());
+
+        var service = new ShareZipService(uploadService, 10, 10_000, 100);
+
+        assertThrows(RuntimeException.class,
+            () -> service.uploadZip("share001", "标题", filePart(zip)).block());
+        verify(uploadService).cleanup(any());
+    }
+
+    @Test
+    void uploadZipRejectsTooManyEntries() throws IOException {
+        var zip = zip(StandardCharsets.UTF_8, new String[] {"a", "b"});
+        var service = new ShareZipService(uploadService, 1_000, 10_000, 1);
+
+        assertThrows(RuntimeException.class,
+            () -> service.uploadZip("share001", "标题", filePart(zip)).block());
+        verify(uploadService, never()).upload(anyString(), any(), anyString(),
+            any(Flux.class), any());
+    }
+
+    private static int counter = 0;
+
+    private static byte[] zip(Charset charset, String[] names) throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out, charset)) {
+            for (var name : names) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write('x');
+                zip.closeEntry();
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] zip(Charset charset, String[] ignored, String name, byte[] data)
+        throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(out, charset)) {
+            zip.putNextEntry(new ZipEntry(name));
+            zip.write(data);
+            zip.closeEntry();
+        }
+        return out.toByteArray();
+    }
+
+    private static org.springframework.http.codec.multipart.FilePart filePart(byte[] bytes) {
+        var buffer = DefaultDataBufferFactory.sharedInstance.wrap(bytes);
+        return new SimpleFilePart("upload.zip", Flux.just(buffer),
+            MediaType.APPLICATION_OCTET_STREAM);
+    }
+
+    private static Attachment attachment(String name) {
+        var attachment = new Attachment();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        attachment.setMetadata(metadata);
+        attachment.setSpec(new Attachment.AttachmentSpec());
+        attachment.getSpec().setPolicyName("default-policy");
+        attachment.getSpec().setMediaType("text/plain");
+        return attachment;
+    }
+}
