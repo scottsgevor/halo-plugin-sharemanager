@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -38,6 +39,10 @@ public class ShareZipStreamService {
 
     private static final int CHUNK_SIZE = 64 * 1024;
 
+    private static final int MAX_CONCURRENT_ZIPS = 3;
+
+    private final Semaphore slots = new Semaphore(MAX_CONCURRENT_ZIPS);
+
     private final WebClient webClient = WebClient.builder()
         .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(256 * 1024))
         .build();
@@ -49,11 +54,19 @@ public class ShareZipStreamService {
     public record ResolvedItem(String path, URI uri) {
     }
 
+    public boolean tryAcquireSlot() {
+        return slots.tryAcquire();
+    }
+
+    public void releaseSlot() {
+        slots.release();
+    }
+
     public Flux<DataBuffer> zipFlux(List<ResolvedItem> items) {
         var sink = Sinks.many().unicast()
             .<DataBuffer>onBackpressureBuffer(new ArrayBlockingQueue<>(16));
         Schedulers.boundedElastic().schedule(() -> writeZip(items, sink));
-        return sink.asFlux();
+        return sink.asFlux().doFinally(signal -> releaseSlot());
     }
 
     private void writeZip(List<ResolvedItem> items, Sinks.Many<DataBuffer> sink) {
