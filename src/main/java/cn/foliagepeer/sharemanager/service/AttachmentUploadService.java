@@ -1,7 +1,9 @@
 package cn.foliagepeer.sharemanager.service;
 
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.util.Ids;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -13,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Group;
 import run.halo.app.core.extension.service.AttachmentService;
@@ -41,7 +44,27 @@ public class AttachmentUploadService {
         return ensureGroup(shareName, shareTitle)
             .flatMap(groupName -> shareSettingsService.attachmentPolicyName()
                 .flatMap(policyName -> attachmentService.upload(policyName, groupName,
-                    fileNameOf(displayPath), content, mediaType)));
+                    fileNameOf(displayPath), content, mediaType))
+                .flatMap(attachment -> tagAttachment(attachment, shareName)
+                    .onErrorResume(e -> deleteAttachment(
+                        attachment.getMetadata().getName()).then(Mono.error(e)))));
+    }
+
+    /**
+     * 给上传附件打分享 label，供按分享精确查询（替代全表扫描）。
+     */
+    private Mono<Attachment> tagAttachment(Attachment attachment, String shareName) {
+        var name = attachment.getMetadata().getName();
+        return Mono.defer(() -> client.fetch(Attachment.class, name).flatMap(fresh -> {
+                var metadata = fresh.getMetadata();
+                var labels = metadata.getLabels() == null
+                    ? new HashMap<String, String>() : new HashMap<>(metadata.getLabels());
+                labels.put(ShareManagerConstants.LABEL_SHARE, shareName);
+                metadata.setLabels(labels);
+                return client.update(fresh);
+            }))
+            .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
+                .filter(e -> e.getClass().getSimpleName().contains("Optimistic")));
     }
 
     public Mono<String> ensureGroup(String shareName, String shareTitle) {
@@ -122,11 +145,17 @@ public class AttachmentUploadService {
     }
 
     /**
-     * 删除分享 Group 下的全部附件与 Group 本身（仅 UPLOADED 文件会进入该 Group）。
+     * 删除分享下的全部上传附件（按 label 查询，并二次校验 Group 隔离）与 Group 本身。
+     * 仅本插件上传（UPLOADED）的附件会被打 label 并进入分享 Group；ATTACHMENT 引用不受影响。
      */
-    public Mono<Void> deleteShareGroup(String shareName) {
+    public Mono<Void> deleteShareAttachmentsAndGroup(String shareName) {
         var groupName = groupName(shareName);
-        return client.listAll(Attachment.class, new ListOptions(), Sort.unsorted())
+        var options = ListOptions.builder()
+            .labelSelector()
+            .eq(ShareManagerConstants.LABEL_SHARE, shareName)
+            .end()
+            .build();
+        return client.listAll(Attachment.class, options, Sort.unsorted())
             .filter(attachment -> attachment.getSpec() != null
                 && groupName.equals(attachment.getSpec().getGroupName()))
             .concatMap(client::delete)
@@ -136,7 +165,10 @@ public class AttachmentUploadService {
             })
             .then(client.fetch(Group.class, groupName)
                 .flatMap(client::delete)
-                .onErrorResume(e -> Mono.empty())
+                .onErrorResume(e -> {
+                    log.warn("删除分享附件组失败: {}", groupName, e);
+                    return Mono.empty();
+                })
                 .then());
     }
 }

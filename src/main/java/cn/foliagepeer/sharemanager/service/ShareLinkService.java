@@ -267,7 +267,7 @@ public class ShareLinkService {
     public Mono<Void> delete(String name) {
         return findByName(name)
             .flatMap(link -> client.delete(link)
-                .then(attachmentUploadService.deleteShareGroup(name))
+                .then(attachmentUploadService.deleteShareAttachmentsAndGroup(name))
                 .then(statsService.deleteStats(name)));
     }
 

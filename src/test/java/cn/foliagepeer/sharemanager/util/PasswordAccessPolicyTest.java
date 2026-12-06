@@ -35,6 +35,16 @@ class PasswordAccessPolicyTest {
     }
 
     @Test
+    void manageRoleCanManage() {
+        assertTrue(canManageWith("ROLE_sharemanager-role-manage"));
+    }
+
+    @Test
+    void viewRoleCannotManage() {
+        assertFalse(canManageWith("ROLE_sharemanager-role-view"));
+    }
+
+    @Test
     void manageRoleMatchesRoleTemplateName() throws Exception {
         try (var in = getClass().getResourceAsStream("/extensions/role-template.yaml")) {
             assertTrue(in != null);
@@ -45,12 +55,20 @@ class PasswordAccessPolicyTest {
     }
 
     private static boolean canReadWith(String... authorities) {
+        return evaluate(PasswordAccessPolicy.mayReadPassword(), authorities);
+    }
+
+    private static boolean canManageWith(String... authorities) {
+        return evaluate(PasswordAccessPolicy.mayManage(), authorities);
+    }
+
+    private static boolean evaluate(Mono<Boolean> decision, String... authorities) {
         var granted = Arrays.stream(authorities)
             .map(SimpleGrantedAuthority::new)
             .toList();
         var authentication = new UsernamePasswordAuthenticationToken("tester", "n/a", granted);
         var context = new SecurityContextImpl(authentication);
-        return Boolean.TRUE.equals(PasswordAccessPolicy.mayReadPassword()
+        return Boolean.TRUE.equals(decision
             .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(Mono.just(context)))
             .block());
     }

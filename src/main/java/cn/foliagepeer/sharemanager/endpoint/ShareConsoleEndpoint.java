@@ -82,26 +82,35 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> getConfig(ServerRequest request) {
         var current = shareSettingsService.current();
-        return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
-            .map(policy -> {
-                var displayName = policy.getSpec() == null
-                    ? null : policy.getSpec().getDisplayName();
-                return Map.of(
-                    "name", policy.getMetadata().getName(),
-                    "displayName", displayName == null
-                        ? policy.getMetadata().getName() : displayName);
-            })
-            .collectList()
-            .flatMap(policies -> {
-                var body = new HashMap<String, Object>();
-                body.put("sharePrefix", current.prefix());
-                body.put("configuredPrefix", current.configuredPrefix());
-                body.put("valid", current.valid());
-                var policy = shareSettingsService.currentAttachmentPolicyName();
-                body.put("attachmentPolicy", policy == null ? "" : policy);
-                body.put("availablePolicies", policies);
+        // 存储策略属于内部基础设施信息，仅 manage 角色可见
+        return PasswordAccessPolicy.mayManage().flatMap(canManage -> {
+            var body = new HashMap<String, Object>();
+            body.put("sharePrefix", current.prefix());
+            body.put("configuredPrefix", current.configuredPrefix());
+            body.put("valid", current.valid());
+            if (!canManage) {
+                body.put("attachmentPolicy", "");
+                body.put("availablePolicies", List.of());
                 return ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(body);
-            });
+            }
+            var policy = shareSettingsService.currentAttachmentPolicyName();
+            body.put("attachmentPolicy", policy == null ? "" : policy);
+            return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
+                .map(item -> {
+                    var displayName = item.getSpec() == null
+                        ? null : item.getSpec().getDisplayName();
+                    return Map.of(
+                        "name", item.getMetadata().getName(),
+                        "displayName", displayName == null
+                            ? item.getMetadata().getName() : displayName);
+                })
+                .collectList()
+                .flatMap(available -> {
+                    body.put("availablePolicies", available);
+                    return ServerResponse.ok().contentType(APPLICATION_JSON)
+                        .bodyValue(body);
+                });
+        });
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {

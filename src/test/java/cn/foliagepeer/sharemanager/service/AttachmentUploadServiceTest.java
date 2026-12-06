@@ -8,19 +8,23 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.extension.ListOptions;
 import run.halo.app.core.extension.attachment.Group;
 import run.halo.app.core.extension.service.AttachmentService;
 import run.halo.app.extension.Metadata;
@@ -50,9 +54,13 @@ class AttachmentUploadServiceTest {
         when(client.create(any(Group.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("default-policy"));
+        var attachment = attachment("att-1", "default-policy");
         when(attachmentService.upload(eq("default-policy"), eq("share-share001"),
             eq("a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
-            .thenReturn(Mono.just(attachment("att-1", "default-policy")));
+            .thenReturn(Mono.just(attachment));
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
         var result = service.upload("share001", "标题", "dir/a.txt",
             Flux.empty(), MediaType.TEXT_PLAIN).block();
@@ -67,6 +75,8 @@ class AttachmentUploadServiceTest {
         assertEquals("share-share001", created.getMetadata().getName());
         assertEquals("true", created.getMetadata().getLabels().get(Group.HIDDEN_LABEL));
         assertEquals("分享：标题", created.getSpec().getDisplayName());
+        assertEquals("share001", attachment.getMetadata().getLabels()
+            .get(ShareManagerConstants.LABEL_SHARE));
     }
 
     @Test
@@ -74,13 +84,40 @@ class AttachmentUploadServiceTest {
         when(client.fetch(Group.class, "share-share001"))
             .thenReturn(Mono.just(group("share-share001")));
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
+        var attachment = attachment("att-2", "p");
         when(attachmentService.upload(eq("p"), eq("share-share001"), eq("a"),
             anyFlux(), any()))
-            .thenReturn(Mono.just(attachment("att-2", "p")));
+            .thenReturn(Mono.just(attachment));
+        when(client.fetch(Attachment.class, "att-2")).thenReturn(Mono.just(attachment));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
 
         service.upload("share001", "t", "a", Flux.empty(), MediaType.TEXT_PLAIN).block();
 
         verify(client, never()).create(any());
+    }
+
+    @Test
+    void deleteShareAttachmentsAndGroupDeletesOnlyMatchingGroup() {
+        var a1 = groupAttachment("att-a");
+        var a2 = groupAttachment("att-b");
+        var a3 = groupAttachment("att-c");
+        var other = attachment("att-x", "default-policy");
+        other.getSpec().setGroupName("other-group");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1, a2, a3, other));
+        when(client.delete(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.deleteShareAttachmentsAndGroup("share001").block();
+
+        verify(client, times(3)).delete(any(Attachment.class));
+        verify(client).delete(group);
+        verify(client, never()).delete(other);
     }
 
     @Test
@@ -111,6 +148,12 @@ class AttachmentUploadServiceTest {
         metadata.setName(name);
         group.setMetadata(metadata);
         return group;
+    }
+
+    private static Attachment groupAttachment(String name) {
+        var attachment = attachment(name, "default-policy");
+        attachment.getSpec().setGroupName("share-share001");
+        return attachment;
     }
 
     private static Attachment attachment(String name, String policyName) {
