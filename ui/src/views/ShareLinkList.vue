@@ -19,12 +19,13 @@ import {
   VSwitch,
   VTag,
 } from '@halo-dev/components'
+import { ucApiClient } from '@halo-dev/api-client'
+import { utils } from '@halo-dev/ui-shared'
 import ShareLinkFormModal from '@/components/ShareLinkFormModal.vue'
 import ShareStatsModal from '@/components/ShareStatsModal.vue'
 import {
   deleteShareLink,
   getConfig,
-  getMyUiPermissions,
   getShareLink,
   listShareLinks,
   saveAttachmentPolicy,
@@ -49,6 +50,8 @@ const size = ref(20)
 const keyword = ref('')
 const sharePrefix = ref('share')
 const canManage = ref(false)
+
+const MANAGE_PERMISSION = 'plugin:sharemanager:share:manage'
 
 const formVisible = ref(false)
 const editingName = ref<string | null>(null)
@@ -91,11 +94,25 @@ async function ensureConfig() {
   } catch (e) {
     sharePrefix.value = 'share'
   }
+  canManage.value = await resolveCanManage()
+}
+
+/**
+ * 优先使用官方 utils.permission（支持超级管理员 `*` 通配）；
+ * 插件加载早于 setupUserPermissions 时权限尚未注入，回退到官方 API 查询。
+ */
+async function resolveCanManage(): Promise<boolean> {
   try {
-    const uiPermissions = await getMyUiPermissions()
-    canManage.value = uiPermissions.includes('plugin:sharemanager:share:manage')
-  } catch (e) {
-    canManage.value = false
+    return utils.permission.has([MANAGE_PERMISSION])
+  } catch {
+    // fall through
+  }
+  try {
+    const { data } = await ucApiClient.user.currentUser.getMyPermissions()
+    const permissions = data?.uiPermissions || []
+    return permissions.includes('*') || permissions.includes(MANAGE_PERMISSION)
+  } catch {
+    return false
   }
 }
 

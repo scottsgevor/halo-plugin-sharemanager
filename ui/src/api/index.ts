@@ -44,13 +44,6 @@ export async function saveAttachmentPolicy(
   await axiosInstance.put(`${CONSOLE_API}/config`, { attachmentPolicyName })
 }
 
-export async function getMyUiPermissions(): Promise<string[]> {
-  const { data } = await axiosInstance.get(
-    '/apis/uc.api.halo.run/v1alpha1/users/-/permissions',
-  )
-  return data.uiPermissions || []
-}
-
 export async function listShareLinks(params: {
   page: number
   size: number
