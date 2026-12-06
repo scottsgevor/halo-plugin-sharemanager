@@ -147,6 +147,50 @@ class AttachmentUploadServiceTest {
     }
 
     @Test
+    void deleteShareAttachmentsAndGroupSkipsFullScanWhenGroupEmpty() {
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.empty(), Flux.empty());
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.deleteShareAttachmentsAndGroup("share001").block();
+
+        // label 查询 + spec.groupName 字段查询，各一次；空分享不再触发全表扫描
+        verify(client, times(2)).listAll(eq(Attachment.class), any(ListOptions.class),
+            any(Sort.class));
+        verify(client).delete(group);
+    }
+
+    @Test
+    void deleteShareAttachmentsAndGroupFallsBackToFullScanWhenFieldQueryFails() {
+        var a1 = groupAttachment("att-a");
+        var a2 = groupAttachment("att-b");
+        var other = attachment("att-x", "default-policy");
+        other.getSpec().setGroupName("other-group");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.empty(),
+                Flux.<Attachment>error(new RuntimeException("field not indexed")),
+                Flux.just(a1, a2, other));
+        when(client.delete(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.deleteShareAttachmentsAndGroup("share001").block();
+
+        verify(client, times(3)).listAll(eq(Attachment.class), any(ListOptions.class),
+            any(Sort.class));
+        verify(client).delete(a1);
+        verify(client).delete(a2);
+        verify(client, never()).delete(other);
+        verify(client).delete(group);
+    }
+
+    @Test
     void uploadFailsWhenPolicyMissing() {
         when(client.fetch(Group.class, "share-share001"))
             .thenReturn(Mono.just(group("share-share001")));
