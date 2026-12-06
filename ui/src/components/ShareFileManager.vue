@@ -1,8 +1,9 @@
 <script lang="ts" setup>
 import { ref } from 'vue'
 import { Dialog, Toast, VButton, VSpace } from '@halo-dev/components'
+import type { AttachmentLike } from '@halo-dev/ui-shared'
 import { importAttachments, removeItem, uploadFiles, uploadZip } from '@/api'
-import type { AttachmentLike, ShareItem } from '@/types'
+import type { ShareItem } from '@/types'
 import { formatBytes } from '@/utils'
 
 const props = defineProps<{
@@ -101,15 +102,14 @@ async function onZipSelected(event: Event) {
 }
 
 /**
- * Halo 的 AttachmentLike 可能是完整 Attachment 对象（metadata.name）、
- * 简易对象或 URL 字符串，需要统一解析出附件资源名。
+ * AttachmentLike = Attachment | AttachmentSimple | string；只有完整 Attachment
+ * 携带 metadata.name。AttachmentSimple 与 URL 字符串无法作为引用导入。
  */
 function attachmentName(like: AttachmentLike): string | undefined {
-  if (typeof like === 'string') {
+  if (typeof like === 'string' || !('metadata' in like)) {
     return undefined
   }
-  const candidate = like as { metadata?: { name?: string }; name?: string }
-  return candidate.metadata?.name ?? candidate.name
+  return like.metadata?.name
 }
 
 async function onAttachmentSelect(attachments: AttachmentLike[]) {
@@ -246,9 +246,13 @@ function confirmRemove(item: ShareItem) {
       </div>
     </div>
 
+    <!-- 官方组件无 visible prop：使用 v-if + @close（与 AttachmentInput 用法一致），
+         否则关闭后 attachmentVisible 仍为 true，二次打开失效 -->
     <AttachmentSelectorModal
-      v-model:visible="attachmentVisible"
+      v-if="attachmentVisible"
+      :max="100"
       @select="onAttachmentSelect"
+      @close="attachmentVisible = false"
     />
   </div>
 </template>

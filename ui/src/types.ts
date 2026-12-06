@@ -50,22 +50,3 @@ export interface ShareStatsVo {
   lastAccessAt?: string
   files: FileStatVo[]
 }
-
-export interface AttachmentSimpleLike {
-  url: string
-  mediaType?: string
-  alt?: string
-  caption?: string
-}
-
-export interface AttachmentObjectLike {
-  name?: string
-  metadata?: { name?: string }
-  spec?: { displayName?: string; size?: number; mediaType?: string }
-}
-
-/**
- * 与 Halo @halo-dev/ui-shared 的 AttachmentLike 对齐：
- * 完整 Attachment 对象（metadata.name）/ 简易对象 / URL 字符串。
- */
-export type AttachmentLike = string | AttachmentSimpleLike | AttachmentObjectLike
