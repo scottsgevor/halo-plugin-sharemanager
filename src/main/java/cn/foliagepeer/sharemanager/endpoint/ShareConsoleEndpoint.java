@@ -85,8 +85,10 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         // 存储策略属于内部基础设施信息，仅 manage 角色可见
         return PasswordAccessPolicy.mayManage()
             .flatMap(canManage -> {
-                var policies = canManage
-                    ? client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
+                Mono<List<Map<String, String>>> policies;
+                if (canManage) {
+                    policies = client.listAll(Policy.class, new ListOptions(),
+                            Sort.unsorted())
                         .map(policy -> {
                             var displayName = policy.getSpec() == null
                                 ? null : policy.getSpec().getDisplayName();
@@ -95,8 +97,10 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 "displayName", displayName == null
                                     ? policy.getMetadata().getName() : displayName);
                         })
-                        .collectList()
-                    : Mono.just(List.of());
+                        .collectList();
+                } else {
+                    policies = Mono.just(List.of());
+                }
                 return policies.map(available -> {
                     var body = new HashMap<String, Object>();
                     body.put("sharePrefix", current.prefix());
