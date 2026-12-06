@@ -1,11 +1,17 @@
 <script lang="ts" setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   Dialog,
+  IconAddCircle,
+  IconDatabase2Line,
   IconLink,
+  IconRefreshLine,
+  IconSettings,
   Toast,
+  VAlert,
   VButton,
   VCard,
+  VDropdownDivider,
   VDropdownItem,
   VEmpty,
   VEntity,
@@ -16,6 +22,7 @@ import {
   VPageHeader,
   VPagination,
   VSpace,
+  VStatusDot,
   VSwitch,
   VTag,
 } from '@halo-dev/components'
@@ -62,6 +69,14 @@ const policyVisible = ref(false)
 const policySaving = ref(false)
 const policies = ref<PolicyOption[]>([])
 const selectedPolicy = ref('')
+
+const policyOptions = computed(() => [
+  { label: '（未选择）', value: '' },
+  ...policies.value.map((policy) => ({
+    label: `${policy.displayName}（${policy.name}）`,
+    value: policy.name,
+  })),
+])
 
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -245,12 +260,30 @@ load()
         <span class="whitespace-nowrap text-sm text-gray-500">
           当前访问前缀：/{{ sharePrefix }}/
         </span>
-        <VButton type="secondary" @click="openSettings">设置</VButton>
+        <VButton type="secondary" @click="openSettings">
+          <template #icon>
+            <IconSettings />
+          </template>
+          设置
+        </VButton>
         <VButton v-if="canManage" type="secondary" @click="openPolicy">
+          <template #icon>
+            <IconDatabase2Line />
+          </template>
           存储策略
         </VButton>
-        <VButton :loading="loading" @click="load">刷新</VButton>
-        <VButton v-if="canManage" type="primary" @click="openCreate">新建分享</VButton>
+        <VButton :loading="loading" @click="load">
+          <template #icon>
+            <IconRefreshLine />
+          </template>
+          刷新
+        </VButton>
+        <VButton v-if="canManage" type="primary" @click="openCreate">
+          <template #icon>
+            <IconAddCircle />
+          </template>
+          新建分享
+        </VButton>
       </VSpace>
     </template>
   </VPageHeader>
@@ -337,9 +370,10 @@ load()
           </template>
           <template #end>
             <div class="flex items-center gap-3">
-              <VTag :theme="item.enabled ? 'primary' : 'default'">
-                {{ item.enabled ? '启用中' : '已停用' }}
-              </VTag>
+              <VStatusDot
+                :state="item.enabled ? 'success' : 'default'"
+                :text="item.enabled ? '启用中' : '已停用'"
+              />
               <VSwitch
                 v-if="canManage"
                 :model-value="item.enabled"
@@ -353,6 +387,7 @@ load()
           <template #dropdownItems>
             <VDropdownItem @click="copyLink(item)">复制链接</VDropdownItem>
             <VDropdownItem @click="openStats(item)">统计</VDropdownItem>
+            <VDropdownDivider v-if="canManage" />
             <VDropdownItem
               v-if="canManage"
               type="danger"
@@ -394,28 +429,27 @@ load()
     :visible="policyVisible"
     title="存储策略"
     :width="520"
+    :mount-to-body="true"
     @close="policyVisible = false"
   >
     <div class="space-y-3">
       <p class="text-sm text-gray-500">
         分享文件将存储在所选 Halo 附件存储策略中（local / S3 / OSS 等）。未配置或策略不存在时上传会被拒绝。
       </p>
-      <select
+      <FormKit
         v-model="selectedPolicy"
-        class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-      >
-        <option value="">（未选择）</option>
-        <option
-          v-for="policy in policies"
-          :key="policy.name"
-          :value="policy.name"
-        >
-          {{ policy.displayName }}（{{ policy.name }}）
-        </option>
-      </select>
-      <p v-if="policies.length === 0" class="text-sm text-orange-600">
-        当前没有可用的存储策略，请先在「附件 → 存储策略」中创建。
-      </p>
+        type="select"
+        name="attachmentPolicy"
+        label="存储策略"
+        :options="policyOptions"
+      />
+      <VAlert
+        v-if="policies.length === 0"
+        type="warning"
+        title="没有可用的存储策略"
+        description="请先在「附件 → 存储策略」中创建。"
+        :closable="false"
+      />
     </div>
     <template #footer>
       <div class="flex justify-end">

@@ -175,6 +175,7 @@ async function save() {
     :visible="visible"
     :title="isEdit ? '编辑分享' : '新建分享'"
     :width="720"
+    :mount-to-body="true"
     @close="close"
   >
     <div v-if="loadingDetail" class="flex justify-center py-10">
