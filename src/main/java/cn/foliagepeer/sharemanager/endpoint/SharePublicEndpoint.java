@@ -170,35 +170,33 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .flatMap(uri -> {
                 shareStatsService.recordDownload(shareName);
                 shareStatsService.recordFileDownload(shareName, item.getId());
-                return ServerResponse.status(HttpStatus.FOUND).location(uri).build();
+                return ServerResponse.status(HttpStatus.FOUND)
+                    .location(uri)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                    .build();
             });
     }
 
     private Mono<ServerResponse> downloadZip(String shareName, ShareLink link,
                                              List<ShareLink.Item> items) {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
-        if (!shareZipStreamService.tryAcquireSlot()) {
-            return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
-                .contentType(APPLICATION_JSON)
-                .bodyValue(Map.of("message", "打包任务繁忙，请稍后重试"));
-        }
         return Flux.fromIterable(items)
             .concatMap(item -> attachmentDownloadService.resolve(item)
                 .map(uri -> new ShareZipStreamService.ResolvedItem(item.getPath(), uri)))
             .collectList()
-            // 仅在预解析阶段失败时归还并发槽；流式阶段由 zipFlux 的 doFinally 归还
-            .onErrorResume(e -> {
-                shareZipStreamService.releaseSlot();
-                return Mono.error(e);
-            })
             .flatMap(resolved -> {
+                // 槽位在 zipFlux 创建时获取、流结束/取消时释放
                 var flux = shareZipStreamService.zipFlux(resolved);
                 shareStatsService.recordDownload(shareName);
                 return ServerResponse.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(zipName))
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
                     .body(flux, DataBuffer.class);
-            });
+            })
+            .onErrorResume(ShareZipStreamService.SlotUnavailableException.class, e ->
+                ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .contentType(APPLICATION_JSON)
+                    .bodyValue(Map.of("message", "打包任务繁忙，请稍后重试")));
     }
 
     private static String contentDisposition(String fileName) {
