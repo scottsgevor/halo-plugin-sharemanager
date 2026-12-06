@@ -1,6 +1,11 @@
 package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
@@ -9,11 +14,16 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
+import reactor.util.retry.Retry;
+import run.halo.app.core.extension.Plugin;
 import run.halo.app.core.extension.attachment.Policy;
+import run.halo.app.extension.ConfigMap;
+import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.plugin.PluginConfigUpdatedEvent;
 import run.halo.app.plugin.ReactiveSettingFetcher;
@@ -35,6 +45,8 @@ public class ShareSettingsService {
         "authors", "feed", "sitemap.xml", "robots.txt", "sharemanager");
 
     private static final PathPatternParser PATH_PATTERN_PARSER = PathPatternParser.defaultInstance;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ReactiveSettingFetcher settingFetcher;
 
@@ -114,6 +126,97 @@ public class ShareSettingsService {
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "存储策略不存在: " + configured)))
             .thenReturn(configured);
+    }
+
+    /**
+     * 更新存储策略到插件设置 ConfigMap。
+     *
+     * <p>只覆盖 basic 组内的 attachmentPolicyName，保留 sharePrefix 等其他字段；
+     * 空字符串表示清除配置。ConfigMap 变更后 Halo 的 watcher 会异步发出
+     * PluginConfigUpdatedEvent，此处先同步更新本地缓存，保证保存后的读取立即可见。
+     */
+    public Mono<Void> updateAttachmentPolicy(String attachmentPolicyName) {
+        var value = attachmentPolicyName == null ? "" : attachmentPolicyName.trim();
+        return Mono.defer(() -> {
+                Mono<Void> validate = Mono.empty();
+                if (!value.isEmpty()) {
+                    validate = client.fetch(Policy.class, value)
+                        .switchIfEmpty(Mono.error(new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "存储策略不存在: " + value)))
+                        .then();
+                }
+                // 懒装配：策略校验失败时不再读取插件 ConfigMap
+                return validate.then(Mono.defer(() -> writeAttachmentPolicy(value)));
+            })
+            .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
+                .filter(e -> {
+                    var simpleName = e.getClass().getSimpleName();
+                    return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
+                        || simpleName.contains("AlreadyExists");
+                }))
+            .then(Mono.fromRunnable(() ->
+                attachmentPolicy.set(value.isEmpty() ? null : value)));
+    }
+
+    private Mono<Void> writeAttachmentPolicy(String value) {
+        return client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
+            .switchIfEmpty(Mono.error(new ResponseStatusException(
+                HttpStatus.INTERNAL_SERVER_ERROR, "插件未安装")))
+            .flatMap(plugin -> {
+                var configMapName = plugin.getSpec() == null ? null
+                    : plugin.getSpec().getConfigMapName();
+                if (!StringUtils.hasText(configMapName)) {
+                    return Mono.error(new ResponseStatusException(
+                        HttpStatus.INTERNAL_SERVER_ERROR, "插件设置存储未初始化"));
+                }
+                return client.fetch(ConfigMap.class, configMapName)
+                    .flatMap(configMap -> {
+                        var data = configMap.getData() == null
+                            ? new HashMap<String, String>()
+                            : new HashMap<>(configMap.getData());
+                        var basic = basicNode(data.get("basic"));
+                        basic.put("attachmentPolicyName", value);
+                        data.put("basic", toJson(basic));
+                        configMap.setData(data);
+                        return client.update(configMap);
+                    })
+                    .switchIfEmpty(Mono.defer(() -> {
+                        var configMap = new ConfigMap();
+                        var metadata = new Metadata();
+                        metadata.setName(configMapName);
+                        configMap.setMetadata(metadata);
+                        var basic = MAPPER.createObjectNode();
+                        basic.put("attachmentPolicyName", value);
+                        var data = new HashMap<String, String>();
+                        data.put("basic", toJson(basic));
+                        configMap.setData(data);
+                        return client.create(configMap);
+                    }));
+            })
+            .then();
+    }
+
+    private static ObjectNode basicNode(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return MAPPER.createObjectNode();
+        }
+        try {
+            var node = MAPPER.readTree(raw);
+            if (node != null && node.isObject()) {
+                return (ObjectNode) node;
+            }
+        } catch (JsonProcessingException e) {
+            log.warn("插件设置 basic 组不是合法 JSON，将重建");
+        }
+        return MAPPER.createObjectNode();
+    }
+
+    private static String toJson(ObjectNode node) {
+        try {
+            return MAPPER.writeValueAsString(node);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("序列化插件设置失败", e);
+        }
     }
 
     public static Optional<String> normalize(String raw) {

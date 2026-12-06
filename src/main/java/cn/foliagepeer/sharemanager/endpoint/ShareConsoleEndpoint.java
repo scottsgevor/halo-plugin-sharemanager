@@ -61,6 +61,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     public RouterFunction<ServerResponse> endpoint() {
         return RouterFunctions.route()
             .GET("/config", this::getConfig)
+            .PUT("/config", this::updateConfig)
             .GET("/sharelinks", this::listShareLinks)
             .POST("/sharelinks", this::createShareLink)
             .GET("/sharelinks/{name}", this::getShareLink)
@@ -111,6 +112,29 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         .bodyValue(body);
                 });
         });
+    }
+
+    public record ConfigUpdateRequest(String attachmentPolicyName) {
+    }
+
+    /**
+     * 由插件自身 Console API 写入存储策略，授权依据 sharemanager 角色而非 Halo 核心的
+     * 插件管理角色（json-config 端点仅 role-template-manage-plugins 可写）。
+     */
+    private Mono<ServerResponse> updateConfig(ServerRequest request) {
+        return PasswordAccessPolicy.mayManage()
+            .flatMap(canManage -> {
+                if (!canManage) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "无权修改配置"));
+                }
+                return request.bodyToMono(ConfigUpdateRequest.class)
+                    .switchIfEmpty(Mono.error(new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "请求体不能为空")))
+                    .flatMap(body -> shareSettingsService.updateAttachmentPolicy(
+                        body.attachmentPolicyName()))
+                    .then(ServerResponse.noContent().build());
+            });
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {

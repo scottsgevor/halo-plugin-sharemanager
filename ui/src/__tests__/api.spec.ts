@@ -8,38 +8,32 @@ vi.mock('@halo-dev/api-client', () => ({
 
 import { saveAttachmentPolicy } from '../api'
 
+const CONFIG_URL = '/apis/console.api.sharemanager.foliagepeer.cn/v1alpha1/config'
+
 describe('saveAttachmentPolicy', () => {
   beforeEach(() => {
     mocks.get.mockReset()
     mocks.put.mockReset()
   })
 
-  it('preserves current basic config and only overwrites policy', async () => {
-    mocks.get.mockResolvedValue({
-      data: { basic: { sharePrefix: 'public/share' }, other: { kept: true } },
-    })
+  it('writes the policy through the plugin config endpoint', async () => {
     mocks.put.mockResolvedValue({})
 
     await saveAttachmentPolicy('s3-policy')
 
-    expect(mocks.put).toHaveBeenCalledWith(
-      '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config',
-      {
-        basic: { sharePrefix: 'public/share', attachmentPolicyName: 's3-policy' },
-        other: { kept: true },
-      },
-    )
+    expect(mocks.put).toHaveBeenCalledWith(CONFIG_URL, {
+      attachmentPolicyName: 's3-policy',
+    })
+    expect(mocks.get).not.toHaveBeenCalled()
   })
 
-  it('handles empty current config', async () => {
-    mocks.get.mockResolvedValue({ data: null })
+  it('supports clearing the policy', async () => {
     mocks.put.mockResolvedValue({})
 
-    await saveAttachmentPolicy('default-policy')
+    await saveAttachmentPolicy('')
 
-    expect(mocks.put).toHaveBeenCalledWith(
-      '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config',
-      { basic: { attachmentPolicyName: 'default-policy' } },
-    )
+    expect(mocks.put).toHaveBeenCalledWith(CONFIG_URL, {
+      attachmentPolicyName: '',
+    })
   })
 })
