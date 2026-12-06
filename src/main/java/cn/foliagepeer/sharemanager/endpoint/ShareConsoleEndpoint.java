@@ -209,7 +209,6 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "未选择文件"));
                     }
-                    var uploaded = new ArrayList<Attachment>();
                     var saves = new ArrayList<Mono<ShareLink.Item>>();
                     for (int i = 0; i < files.size(); i++) {
                         var file = files.get(i);
@@ -219,7 +218,6 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         saves.add(attachmentUploadService.upload(name,
                                 link.getSpec().getTitle(), itemPath, file.content(),
                                 file.headers().getContentType())
-                            .doOnNext(uploaded::add)
                             .map(attachment -> {
                                 var size = attachment.getSpec() == null
                                     || attachment.getSpec().getSize() == null
@@ -228,10 +226,9 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                     itemPath, size);
                             }));
                     }
+                    // 失败清理由 appendItems 内部负责（重读 spec，只删未提交项），此处不得再无条件 cleanup
                     return Flux.concat(saves).collectList()
-                        .flatMap(items -> shareLinkService.appendItems(name, items))
-                        .onErrorResume(e -> attachmentUploadService.cleanup(uploaded)
-                            .then(Mono.error(e)));
+                        .flatMap(items -> shareLinkService.appendItems(name, items));
                 }))
             .flatMap(this::respond);
     }
