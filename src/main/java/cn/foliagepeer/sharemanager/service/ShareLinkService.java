@@ -221,7 +221,7 @@ public class ShareLinkService {
                 if (item.getSourceType() == ShareLink.SourceType.UPLOADED
                     && item.getAttachmentName() != null) {
                     return attachmentUploadService
-                        .deleteAttachment(item.getAttachmentName());
+                        .deleteAttachment(item.getAttachmentName()).then();
                 }
                 return Mono.empty();
             })
@@ -259,7 +259,7 @@ public class ShareLinkService {
     private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
         if (item.getSourceType() == ShareLink.SourceType.UPLOADED
             && item.getAttachmentName() != null) {
-            return attachmentUploadService.deleteAttachment(item.getAttachmentName());
+            return attachmentUploadService.deleteAttachment(item.getAttachmentName()).then();
         }
         return Mono.empty();
     }

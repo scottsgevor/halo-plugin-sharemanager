@@ -124,25 +124,38 @@ public class AttachmentUploadService {
 
     /**
      * 删除单个 UPLOADED 附件（reconciler finalizer 级联删除物理文件）。
+     *
+     * @return true 表示删除成功或附件本就不存在；false 表示删除失败
      */
-    public Mono<Void> deleteAttachment(String attachmentName) {
+    public Mono<Boolean> deleteAttachment(String attachmentName) {
         if (!StringUtils.hasText(attachmentName)) {
-            return Mono.empty();
+            return Mono.just(false);
         }
-        return client.fetch(Attachment.class, attachmentName)
-            .flatMap(client::delete)
+        return Mono.defer(() -> client.fetch(Attachment.class, attachmentName)
+                .flatMap(client::delete)
+                .map(deleted -> true)
+                .defaultIfEmpty(true))
             .onErrorResume(e -> {
                 log.warn("删除附件失败: {}", attachmentName, e);
-                return Mono.empty();
-            })
-            .then();
+                return Mono.just(false);
+            });
     }
 
     /** 清理本批次已上传但未写入分享的附件（失败回滚）。 */
     public Mono<Void> cleanup(List<Attachment> attachments) {
         return Flux.fromIterable(attachments)
             .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
+            .collectList()
+            .doOnNext(results -> logCleanupResult("清理回滚附件", results))
             .then();
+    }
+
+    private static void logCleanupResult(String action, List<Boolean> results) {
+        long failed = results.stream().filter(ok -> !ok).count();
+        if (failed > 0) {
+            log.warn("{}：成功 {} 个，失败 {} 个", action,
+                results.size() - failed, failed);
+        }
     }
 
     /**
@@ -169,10 +182,12 @@ public class AttachmentUploadService {
                 }
                 return attachmentsByGroup(groupName);
             })
-            .concatMap(client::delete)
+            .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
+            .collectList()
+            .doOnNext(results -> logCleanupResult("清理分享附件", results))
             .onErrorResume(e -> {
                 log.warn("清理分享附件失败: {}", groupName, e);
-                return Flux.empty();
+                return Mono.just(List.<Boolean>of());
             })
             .then(client.fetch(Group.class, groupName)
                 .flatMap(client::delete)

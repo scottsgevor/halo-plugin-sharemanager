@@ -106,6 +106,7 @@ class AttachmentUploadServiceTest {
         other.getSpec().setGroupName("other-group");
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1, a2, a3, other));
+        stubFetch(a1, a2, a3, other);
         when(client.delete(any(Attachment.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         var group = group("share-share001");
@@ -129,6 +130,7 @@ class AttachmentUploadServiceTest {
         // 第一次 label 查询为空（存量附件无 label），第二次按 Group 全表兜底
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.empty(), Flux.just(a1, a2, other));
+        stubFetch(a1, a2);
         when(client.delete(any(Attachment.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         var group = group("share-share001");
@@ -173,6 +175,7 @@ class AttachmentUploadServiceTest {
             .thenReturn(Flux.empty(),
                 Flux.<Attachment>error(new RuntimeException("field not indexed")),
                 Flux.just(a1, a2, other));
+        stubFetch(a1, a2);
         when(client.delete(any(Attachment.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         var group = group("share-share001");
@@ -210,6 +213,13 @@ class AttachmentUploadServiceTest {
     @SuppressWarnings("unchecked")
     private static Flux<DataBuffer> anyFlux() {
         return any(Flux.class);
+    }
+
+    private void stubFetch(Attachment... attachments) {
+        for (var attachment : attachments) {
+            when(client.fetch(Attachment.class, attachment.getMetadata().getName()))
+                .thenReturn(Mono.just(attachment));
+        }
     }
 
     private static Group group(String name) {
