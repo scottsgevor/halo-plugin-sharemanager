@@ -155,7 +155,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                 if (!itemId.isEmpty()) {
                     return downloadSingle(shareName, link, items, itemId);
                 }
-                return downloadZip(shareName, link, items, request);
+                return downloadZip(shareName, link, items);
             });
     }
 
@@ -175,8 +175,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> downloadZip(String shareName, ShareLink link,
-                                             List<ShareLink.Item> items,
-                                             ServerRequest request) {
+                                             List<ShareLink.Item> items) {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
         if (!shareZipStreamService.tryAcquireSlot()) {
             return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)

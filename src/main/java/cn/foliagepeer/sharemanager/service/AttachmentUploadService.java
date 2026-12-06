@@ -59,7 +59,7 @@ public class AttachmentUploadService {
                 var metadata = fresh.getMetadata();
                 var labels = metadata.getLabels() == null
                     ? new HashMap<String, String>() : new HashMap<>(metadata.getLabels());
-                labels.put(ShareManagerConstants.LABEL_SHARE, shareName);
+                labels.put(ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName);
                 metadata.setLabels(labels);
                 return client.update(fresh);
             }))
@@ -147,17 +147,27 @@ public class AttachmentUploadService {
     /**
      * 删除分享下的全部上传附件（按 label 查询，并二次校验 Group 隔离）与 Group 本身。
      * 仅本插件上传（UPLOADED）的附件会被打 label 并进入分享 Group；ATTACHMENT 引用不受影响。
+     *
+     * <p>label 查询为空时回退为一次按 Group 的全表扫描，兜底 label 机制上线前或
+     * label 写入失败的存量附件，避免 Group 删除后附件残留。
      */
     public Mono<Void> deleteShareAttachmentsAndGroup(String shareName) {
         var groupName = groupName(shareName);
         var options = ListOptions.builder()
             .labelSelector()
-            .eq(ShareManagerConstants.LABEL_SHARE, shareName)
+            .eq(ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName)
             .end()
             .build();
         return client.listAll(Attachment.class, options, Sort.unsorted())
-            .filter(attachment -> attachment.getSpec() != null
-                && groupName.equals(attachment.getSpec().getGroupName()))
+            .filter(attachment -> belongsToGroup(attachment, groupName))
+            .collectList()
+            .flatMapMany(labeled -> {
+                if (!labeled.isEmpty()) {
+                    return Flux.fromIterable(labeled);
+                }
+                return client.listAll(Attachment.class, new ListOptions(), Sort.unsorted())
+                    .filter(attachment -> belongsToGroup(attachment, groupName));
+            })
             .concatMap(client::delete)
             .onErrorResume(e -> {
                 log.warn("清理分享附件失败: {}", groupName, e);
@@ -170,5 +180,10 @@ public class AttachmentUploadService {
                     return Mono.empty();
                 })
                 .then());
+    }
+
+    private static boolean belongsToGroup(Attachment attachment, String groupName) {
+        return attachment.getSpec() != null
+            && groupName.equals(attachment.getSpec().getGroupName());
     }
 }

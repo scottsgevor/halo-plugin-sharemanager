@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
@@ -29,6 +30,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -66,6 +68,8 @@ public class ShareZipService {
 
     private final int maxEntries;
 
+    private volatile Disposable cleanupTask;
+
     @Autowired
     public ShareZipService(AttachmentUploadService uploadService,
                            PluginsRootGetter pluginsRootGetter) {
@@ -83,6 +87,28 @@ public class ShareZipService {
         this.maxEntrySize = maxEntrySize;
         this.maxTotalUncompressed = maxTotalUncompressed;
         this.maxEntries = maxEntries;
+    }
+
+    /**
+     * 周期清理 ZIP 临时文件：启动时立即执行一次，此后每 6 小时一次，
+     * 防止长时间运行的实例因崩溃遗留文件。
+     */
+    public void startCleanup() {
+        if (cleanupTask != null && !cleanupTask.isDisposed()) {
+            return;
+        }
+        cleanupTask = Schedulers.parallel().schedulePeriodically(
+            () -> cleanupStaleTempFiles()
+                .subscribe(null, e -> log.warn("清理 ZIP 临时文件失败", e)),
+            0, 6, TimeUnit.HOURS);
+    }
+
+    public void stopCleanup() {
+        var task = cleanupTask;
+        if (task != null) {
+            task.dispose();
+            cleanupTask = null;
+        }
     }
 
     public Mono<Void> cleanupStaleTempFiles() {

@@ -10,7 +10,12 @@ public final class ShareManagerConstants {
 
     public static final String VERSION = "v1alpha1";
 
+    /** FileStat 扩展的分享归属 label。 */
     public static final String LABEL_SHARE = "sharemanager.foliagepeer.cn/share";
+
+    /** Attachment 扩展的分享归属 label（语义与 FileStat 区分）。 */
+    public static final String LABEL_SHARE_ATTACHMENT =
+        "sharemanager.foliagepeer.cn/share-attachment";
 
     public static final String LABEL_FINGERPRINT_MIGRATED =
         "sharemanager.foliagepeer.cn/fingerprint-migrated";
