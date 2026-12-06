@@ -1,5 +1,6 @@
 package cn.foliagepeer.sharemanager.endpoint;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -31,6 +32,7 @@ import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
@@ -88,6 +90,35 @@ class ShareConsoleEndpointTest {
         evaluate(response, "ROLE_sharemanager-role-manage");
 
         verify(client).listAll(eq(Policy.class), any(), any());
+    }
+
+    @Test
+    void updateConfigRejectsViewRole() {
+        var request = mock(ServerRequest.class);
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "updateConfig", request);
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> evaluate(response, "ROLE_sharemanager-role-view"));
+
+        assertEquals(403, error.getStatusCode().value());
+        verify(shareSettingsService, never()).updateAttachmentPolicy(anyString());
+    }
+
+    @Test
+    void updateConfigWritesForManageRole() {
+        when(shareSettingsService.updateAttachmentPolicy("s3-policy"))
+            .thenReturn(Mono.empty());
+        var request = mock(ServerRequest.class);
+        when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
+            .thenReturn(Mono.just(
+                new ShareConsoleEndpoint.ConfigUpdateRequest("s3-policy")));
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "updateConfig", request);
+
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(shareSettingsService).updateAttachmentPolicy("s3-policy");
     }
 
     private static void evaluate(Mono<?> mono, String... authorities) {

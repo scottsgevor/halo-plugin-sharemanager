@@ -39,13 +39,9 @@ export async function getConfig(): Promise<SharePrefixConfig> {
 export async function saveAttachmentPolicy(
   attachmentPolicyName: string,
 ): Promise<void> {
-  // json-config 为全量替换语义：先读取当前配置，仅覆盖 attachmentPolicyName，
-  // 避免用本地缓存的 sharePrefix 静默回滚设置页刚修改的前缀
-  const url = '/apis/api.console.halo.run/v1alpha1/plugins/sharemanager/json-config'
-  const { data } = await axiosInstance.get(url)
-  const current = data || {}
-  const basic = { ...(current.basic || {}), attachmentPolicyName }
-  await axiosInstance.put(url, { ...current, basic })
+  // 走插件自身 Console API：服务端只合并 basic.attachmentPolicyName，
+  // 授权依据 sharemanager-role-manage，无需 Halo 插件管理权限
+  await axiosInstance.put(`${CONSOLE_API}/config`, { attachmentPolicyName })
 }
 
 export async function getMyUiPermissions(): Promise<string[]> {
