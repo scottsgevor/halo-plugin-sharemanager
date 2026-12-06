@@ -178,10 +178,20 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                              List<ShareLink.Item> items,
                                              ServerRequest request) {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
+        if (!shareZipStreamService.tryAcquireSlot()) {
+            return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
+                .contentType(APPLICATION_JSON)
+                .bodyValue(Map.of("message", "打包任务繁忙，请稍后重试"));
+        }
         return Flux.fromIterable(items)
             .concatMap(item -> attachmentDownloadService.resolve(item)
                 .map(uri -> new ShareZipStreamService.ResolvedItem(item.getPath(), uri)))
             .collectList()
+            // 仅在预解析阶段失败时归还并发槽；流式阶段由 zipFlux 的 doFinally 归还
+            .onErrorResume(e -> {
+                shareZipStreamService.releaseSlot();
+                return Mono.error(e);
+            })
             .flatMap(resolved -> {
                 var flux = shareZipStreamService.zipFlux(resolved);
                 shareStatsService.recordDownload(shareName);

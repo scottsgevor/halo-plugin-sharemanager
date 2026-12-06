@@ -8,6 +8,17 @@ import org.junit.jupiter.api.Test;
 class ShareZipStreamServiceTest {
 
     @Test
+    void concurrentZipSlotsAreBounded() {
+        var service = new ShareZipStreamService();
+        assertTrue(service.tryAcquireSlot());
+        assertTrue(service.tryAcquireSlot());
+        assertTrue(service.tryAcquireSlot());
+        assertFalse(service.tryAcquireSlot());
+        service.releaseSlot();
+        assertTrue(service.tryAcquireSlot());
+    }
+
+    @Test
     void redactStripsQueryStringFromMessages() {
         var error = new IllegalStateException(
             "GET https://s3.example/bucket/a.bin?X-Amz-Signature=secret&X-Amz-Date=2026 failed");
