@@ -19,6 +19,7 @@ import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.MediaType;
@@ -124,20 +125,34 @@ public class ShareZipService {
     private Mono<UploadedEntry> uploadEntry(ZipFile zip, ZipEntry entry, String shareName,
                                             String shareTitle, String path,
                                             AtomicLong totalBytes) {
-        return Mono.fromCallable(() -> new BoundedEntryInputStream(
-                zip.getInputStream(entry), entry.getName(), totalBytes,
-                maxEntrySize, maxTotalUncompressed))
+        // 先解到临时文件：附件策略校验可能二次订阅内容流，流式 ZipInputStream 不可重读
+        return Mono.fromCallable(() -> extractEntry(zip, entry, totalBytes))
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap(in -> {
+            .flatMap(temp -> {
                 var mediaType = MediaType.parseMediaType(
                     ShareFileStorage.mediaTypeFor(path));
-                var content = DataBufferUtils.readInputStream(() -> in,
-                        DefaultDataBufferFactory.sharedInstance, BUFFER_SIZE)
-                    .doFinally(signal -> closeQuietly(in));
+                var content = DataBufferUtils.read(
+                    new FileSystemResource(temp.path()),
+                    DefaultDataBufferFactory.sharedInstance, BUFFER_SIZE);
                 return uploadService.upload(shareName, shareTitle, path, content, mediaType)
                     .map(attachment -> new UploadedEntry(attachment,
-                        AttachmentUploadService.toItem(attachment, path, in.entryBytes())));
+                        AttachmentUploadService.toItem(attachment, path, temp.size())))
+                    .doFinally(signal -> deleteQuietly(temp.path()));
             });
+    }
+
+    private TempEntry extractEntry(ZipFile zip, ZipEntry entry, AtomicLong totalBytes)
+        throws IOException {
+        var temp = Files.createTempFile("sharemanager-entry-", ".tmp");
+        try (var in = new BoundedEntryInputStream(zip.getInputStream(entry),
+                entry.getName(), totalBytes, maxEntrySize, maxTotalUncompressed);
+             var out = Files.newOutputStream(temp)) {
+            in.transferTo(out);
+        } catch (Exception e) {
+            deleteQuietly(temp);
+            throw e;
+        }
+        return new TempEntry(temp, Files.size(temp));
     }
 
     private static ZipFile openZip(Path path) throws IOException {
@@ -157,14 +172,6 @@ public class ShareZipService {
         }
     }
 
-    private static void closeQuietly(InputStream in) {
-        try {
-            in.close();
-        } catch (IOException ignored) {
-            // ignore
-        }
-    }
-
     private static void deleteQuietly(Path path) {
         try {
             if (path != null) {
@@ -176,6 +183,9 @@ public class ShareZipService {
     }
 
     private record UploadedEntry(Attachment attachment, ShareLink.Item item) {
+    }
+
+    private record TempEntry(Path path, long size) {
     }
 
     /**
@@ -201,10 +211,6 @@ public class ShareZipService {
             this.totalBytes = totalBytes;
             this.maxEntrySize = maxEntrySize;
             this.maxTotalUncompressed = maxTotalUncompressed;
-        }
-
-        long entryBytes() {
-            return entryBytes;
         }
 
         @Override
