@@ -1,6 +1,7 @@
 package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -140,7 +141,35 @@ class ShareSettingsServiceTest {
                                     String attachmentPolicyName) {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                sharePrefix, attachmentPolicyName)));
+                sharePrefix, attachmentPolicyName, null)));
+    }
+
+    @Test
+    void deleteShareAttachmentsDefaultsToTrueWhenUnset() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null)));
+
+        service.refresh().block();
+
+        assertTrue(service.shouldDeleteShareAttachments());
+    }
+
+    @Test
+    void deleteShareAttachmentsCanBeDisabled() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, false)));
+
+        service.refresh().block();
+
+        assertFalse(service.shouldDeleteShareAttachments());
     }
 
     private static JsonMapper jsonMapper() {

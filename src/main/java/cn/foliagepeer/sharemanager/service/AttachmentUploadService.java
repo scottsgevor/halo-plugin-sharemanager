@@ -168,6 +168,126 @@ public class AttachmentUploadService {
      */
     public Mono<Void> deleteShareAttachmentsAndGroup(String shareName) {
         var groupName = groupName(shareName);
+        return attachmentsOfShare(shareName)
+            .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
+            .collectList()
+            .doOnNext(results -> logCleanupResult("清理分享附件", results))
+            .onErrorResume(e -> {
+                log.warn("清理分享附件失败: {}", groupName, e);
+                return Mono.just(List.<Boolean>of());
+            })
+            .then(deleteGroup(groupName));
+    }
+
+    /**
+     * 保留分享附件：解除 Group 归属并打保留标记，随后删除 Group。
+     * 对齐官方「删除分组」行为，附件变为未分组、可在附件库中管理。
+     */
+    public Mono<Void> retainShareAttachmentsAndDeleteGroup(String shareName) {
+        var groupName = groupName(shareName);
+        return attachmentsOfShare(shareName)
+            .concatMap(attachment -> releaseFromGroup(attachment)
+                .onErrorResume(e -> {
+                    log.warn("保留附件失败，继续处理: {}",
+                        attachment.getMetadata().getName(), e);
+                    return Mono.empty();
+                }))
+            .collectList()
+            .doOnNext(released -> {
+                if (!released.isEmpty()) {
+                    log.info("保留 {} 个分享附件并解除分组: {}", released.size(), groupName);
+                }
+            })
+            .then(deleteGroup(groupName));
+    }
+
+    /** 保留单个附件：解除分组、移除分享 label 并打保留标记。 */
+    public Mono<Void> retainAttachment(String attachmentName) {
+        if (!StringUtils.hasText(attachmentName)) {
+            return Mono.empty();
+        }
+        return client.fetch(Attachment.class, attachmentName)
+            .flatMap(this::releaseFromGroup)
+            .onErrorResume(e -> {
+                log.warn("保留附件失败: {}", attachmentName, e);
+                return Mono.empty();
+            })
+            .then();
+    }
+
+    private Mono<Attachment> releaseFromGroup(Attachment attachment) {
+        var name = attachment.getMetadata().getName();
+        return Mono.defer(() -> client.fetch(Attachment.class, name).flatMap(fresh -> {
+                var spec = fresh.getSpec();
+                if (spec != null) {
+                    spec.setGroupName(null);
+                }
+                var metadata = fresh.getMetadata();
+                var labels = metadata.getLabels() == null
+                    ? new HashMap<String, String>() : new HashMap<>(metadata.getLabels());
+                labels.remove(ShareManagerConstants.LABEL_SHARE_ATTACHMENT);
+                labels.put(ShareManagerConstants.LABEL_SHARE_RETAINED, "true");
+                metadata.setLabels(labels);
+                return client.update(fresh);
+            }))
+            .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
+                .filter(e -> {
+                    var simpleName = e.getClass().getSimpleName();
+                    return simpleName.contains("Optimistic") || simpleName.contains("Conflict");
+                }));
+    }
+
+    private Mono<Void> deleteGroup(String groupName) {
+        return client.fetch(Group.class, groupName)
+            .flatMap(client::delete)
+            .onErrorResume(e -> {
+                log.warn("删除分享附件组失败: {}", groupName, e);
+                return Mono.empty();
+            })
+            .then();
+    }
+
+    public boolean shouldDelete() {
+        return shareSettingsService.shouldDeleteShareAttachments();
+    }
+
+    /** 扫描并清理孤儿附件：带分享 label 但对应 ShareLink 已不存在，且无保留标记。 */
+    public Mono<Long> cleanupOrphanAttachments() {
+        var options = ListOptions.builder()
+            .labelSelector()
+            .exists(ShareManagerConstants.LABEL_SHARE_ATTACHMENT)
+            .end()
+            .build();
+        return client.listAll(Attachment.class, options, Sort.unsorted())
+            .filter(attachment -> !isRetained(attachment))
+            .concatMap(this::deleteIfShareGone)
+            .filter(Boolean::booleanValue)
+            .count()
+            .doOnNext(count -> {
+                if (count > 0) {
+                    log.info("清理孤儿附件 {} 个", count);
+                }
+            });
+    }
+
+    private Mono<Boolean> deleteIfShareGone(Attachment attachment) {
+        var shareName = shareNameOf(attachment);
+        if (!StringUtils.hasText(shareName)) {
+            return Mono.just(false);
+        }
+        return client.fetch(ShareLink.class, shareName)
+            .hasElement()
+            // 查询失败时按「仍存在」处理，避免误删正常附件
+            .onErrorResume(e -> {
+                log.warn("检查分享是否存在失败，跳过孤儿清理: {}", shareName, e);
+                return Mono.just(true);
+            })
+            .flatMap(exists -> exists ? Mono.just(false)
+                : deleteAttachment(attachment.getMetadata().getName()));
+    }
+
+    private Flux<Attachment> attachmentsOfShare(String shareName) {
+        var groupName = groupName(shareName);
         var options = ListOptions.builder()
             .labelSelector()
             .eq(ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName)
@@ -181,21 +301,19 @@ public class AttachmentUploadService {
                     return Flux.fromIterable(labeled);
                 }
                 return attachmentsByGroup(groupName);
-            })
-            .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
-            .collectList()
-            .doOnNext(results -> logCleanupResult("清理分享附件", results))
-            .onErrorResume(e -> {
-                log.warn("清理分享附件失败: {}", groupName, e);
-                return Mono.just(List.<Boolean>of());
-            })
-            .then(client.fetch(Group.class, groupName)
-                .flatMap(client::delete)
-                .onErrorResume(e -> {
-                    log.warn("删除分享附件组失败: {}", groupName, e);
-                    return Mono.empty();
-                })
-                .then());
+            });
+    }
+
+    private static boolean isRetained(Attachment attachment) {
+        var labels = attachment.getMetadata().getLabels();
+        return labels != null
+            && "true".equals(labels.get(ShareManagerConstants.LABEL_SHARE_RETAINED));
+    }
+
+    private static String shareNameOf(Attachment attachment) {
+        var labels = attachment.getMetadata().getLabels();
+        return labels == null ? null
+            : labels.get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT);
     }
 
     private Flux<Attachment> attachmentsByGroup(String groupName) {

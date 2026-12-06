@@ -259,7 +259,9 @@ public class ShareLinkService {
     private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
         if (item.getSourceType() == ShareLink.SourceType.UPLOADED
             && item.getAttachmentName() != null) {
-            return attachmentUploadService.deleteAttachment(item.getAttachmentName()).then();
+            return attachmentUploadService.shouldDelete()
+                ? attachmentUploadService.deleteAttachment(item.getAttachmentName()).then()
+                : attachmentUploadService.retainAttachment(item.getAttachmentName());
         }
         return Mono.empty();
     }
@@ -267,7 +269,9 @@ public class ShareLinkService {
     public Mono<Void> delete(String name) {
         return findByName(name)
             .flatMap(link -> client.delete(link)
-                .then(attachmentUploadService.deleteShareAttachmentsAndGroup(name))
+                .then(Mono.defer(() -> attachmentUploadService.shouldDelete()
+                    ? attachmentUploadService.deleteShareAttachmentsAndGroup(name)
+                    : attachmentUploadService.retainShareAttachmentsAndDeleteGroup(name)))
                 .then(statsService.deleteStats(name)));
     }
 

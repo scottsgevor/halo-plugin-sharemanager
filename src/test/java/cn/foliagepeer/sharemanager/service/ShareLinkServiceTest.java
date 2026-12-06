@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -42,6 +43,8 @@ class ShareLinkServiceTest {
 
     private AttachmentUploadService attachmentUploadService;
 
+    private ShareStatsService statsService;
+
     private ShareLinkService service;
 
     @BeforeEach
@@ -49,8 +52,9 @@ class ShareLinkServiceTest {
         client = mock(ReactiveExtensionClient.class);
         tokenService = new ShareTokenService(() -> tempDir);
         attachmentUploadService = mock(AttachmentUploadService.class);
+        statsService = mock(ShareStatsService.class);
         service = new ShareLinkService(client, tokenService,
-            mock(ShareStatsService.class), attachmentUploadService);
+            statsService, attachmentUploadService);
     }
 
     @Test
@@ -94,6 +98,60 @@ class ShareLinkServiceTest {
             () -> service.appendItems("share0010", List.of(item)).block());
         assertTrue(error.getClass().getSimpleName().contains("RetryExhausted"));
         verify(attachmentUploadService).deleteAttachment("att-3");
+    }
+
+    @Test
+    void deleteRemovesAttachmentsWhenSettingEnabled() {
+        var link = sampleLink("share0021");
+        when(client.fetch(ShareLink.class, "share0021")).thenReturn(Mono.just(link));
+        when(client.delete(link)).thenReturn(Mono.just(link));
+        when(attachmentUploadService.shouldDelete()).thenReturn(true);
+        when(attachmentUploadService.deleteShareAttachmentsAndGroup("share0021"))
+            .thenReturn(Mono.empty());
+        when(statsService.deleteStats("share0021")).thenReturn(Mono.empty());
+
+        service.delete("share0021").block();
+
+        verify(attachmentUploadService).deleteShareAttachmentsAndGroup("share0021");
+        verify(attachmentUploadService, never())
+            .retainShareAttachmentsAndDeleteGroup(anyString());
+    }
+
+    @Test
+    void deleteRetainsAttachmentsWhenSettingDisabled() {
+        var link = sampleLink("share0022");
+        when(client.fetch(ShareLink.class, "share0022")).thenReturn(Mono.just(link));
+        when(client.delete(link)).thenReturn(Mono.just(link));
+        when(attachmentUploadService.shouldDelete()).thenReturn(false);
+        when(attachmentUploadService.retainShareAttachmentsAndDeleteGroup("share0022"))
+            .thenReturn(Mono.empty());
+        when(statsService.deleteStats("share0022")).thenReturn(Mono.empty());
+
+        service.delete("share0022").block();
+
+        verify(attachmentUploadService)
+            .retainShareAttachmentsAndDeleteGroup("share0022");
+        verify(attachmentUploadService, never())
+            .deleteShareAttachmentsAndGroup(anyString());
+    }
+
+    @Test
+    void removeItemRetainsAttachmentWhenSettingDisabled() {
+        var link = sampleLink("share0023");
+        link.getSpec().setItems(new java.util.ArrayList<>(
+            List.of(uploadedItem("item0005", "att-5"))));
+        when(client.fetch(ShareLink.class, "share0023")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(attachmentUploadService.shouldDelete()).thenReturn(false);
+        when(attachmentUploadService.retainAttachment("att-5")).thenReturn(Mono.empty());
+        when(statsService.deleteFileStat("share0023", "item0005"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0023", "item0005").block();
+
+        verify(attachmentUploadService).retainAttachment("att-5");
+        verify(attachmentUploadService, never()).deleteAttachment("att-5");
     }
 
     @Test

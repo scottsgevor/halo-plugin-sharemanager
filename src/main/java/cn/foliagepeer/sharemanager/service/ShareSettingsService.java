@@ -58,13 +58,17 @@ public class ShareSettingsService {
 
     private final AtomicReference<String> attachmentPolicy = new AtomicReference<>();
 
+    private final AtomicReference<Boolean> deleteShareAttachments =
+        new AtomicReference<>(true);
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
         this.client = client;
     }
 
-    public record BasicSettings(String sharePrefix, String attachmentPolicyName) {
+    public record BasicSettings(String sharePrefix, String attachmentPolicyName,
+                                Boolean deleteShareAttachments) {
     }
 
     public void init() {
@@ -88,6 +92,9 @@ public class ShareSettingsService {
                 var policy = settings == null || settings.attachmentPolicyName() == null
                     ? null : settings.attachmentPolicyName().trim();
                 attachmentPolicy.set(policy == null || policy.isEmpty() ? null : policy);
+                deleteShareAttachments.set(settings == null
+                    || settings.deleteShareAttachments() == null
+                    || settings.deleteShareAttachments());
             })
             .onErrorResume(e -> {
                 log.warn("读取分享前缀设置失败，沿用当前值", e);
@@ -111,6 +118,10 @@ public class ShareSettingsService {
 
     public String currentAttachmentPolicyName() {
         return attachmentPolicy.get();
+    }
+
+    public boolean shouldDeleteShareAttachments() {
+        return Boolean.TRUE.equals(deleteShareAttachments.get());
     }
 
     /**

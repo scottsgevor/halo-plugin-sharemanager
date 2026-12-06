@@ -1,8 +1,11 @@
 package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -12,6 +15,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.foliagepeer.sharemanager.model.ShareLink;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
@@ -194,6 +201,125 @@ class AttachmentUploadServiceTest {
     }
 
     @Test
+    void retainShareAttachmentsUngroupsAndMarksRetained() {
+        var a1 = shareAttachment("att-a", "share001");
+        var a2 = shareAttachment("att-b", "share001");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1, a2));
+        when(client.fetch(Attachment.class, "att-a")).thenReturn(Mono.just(a1));
+        when(client.fetch(Attachment.class, "att-b")).thenReturn(Mono.just(a2));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.retainShareAttachmentsAndDeleteGroup("share001").block();
+
+        for (var attachment : List.of(a1, a2)) {
+            assertNull(attachment.getSpec().getGroupName());
+            var labels = attachment.getMetadata().getLabels();
+            assertEquals("true",
+                labels.get(ShareManagerConstants.LABEL_SHARE_RETAINED));
+            assertFalse(labels.containsKey(
+                ShareManagerConstants.LABEL_SHARE_ATTACHMENT));
+        }
+        verify(client, never()).delete(any(Attachment.class));
+        verify(client).delete(group);
+    }
+
+    @Test
+    void retainShareAttachmentsContinuesWhenSingleReleaseFails() {
+        var failing = shareAttachment("att-a", "share001");
+        var ok = shareAttachment("att-b", "share001");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(failing, ok));
+        when(client.fetch(Attachment.class, "att-a"))
+            .thenReturn(Mono.error(new RuntimeException("boom")));
+        when(client.fetch(Attachment.class, "att-b")).thenReturn(Mono.just(ok));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.retainShareAttachmentsAndDeleteGroup("share001").block();
+
+        assertNull(ok.getSpec().getGroupName());
+        assertEquals("true", ok.getMetadata().getLabels()
+            .get(ShareManagerConstants.LABEL_SHARE_RETAINED));
+        verify(client).delete(group);
+    }
+
+    @Test
+    void shouldDeleteReadsSettings() {
+        when(settingsService.shouldDeleteShareAttachments()).thenReturn(false);
+        assertFalse(service.shouldDelete());
+        when(settingsService.shouldDeleteShareAttachments()).thenReturn(true);
+        assertTrue(service.shouldDelete());
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsKeepsAttachmentsOfExistingShare() {
+        var a1 = orphanCandidate("att-a", "shareExists");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareExists"))
+            .thenReturn(Mono.just(new ShareLink()));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsDeletesWhenShareMissing() {
+        var a1 = orphanCandidate("att-a", "shareGone");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
+        when(client.fetch(Attachment.class, "att-a")).thenReturn(Mono.just(a1));
+        when(client.delete(any(Attachment.class))).thenReturn(Mono.just(a1));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(1L, count);
+        verify(client).delete(a1);
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsSkipsRetainedAttachments() {
+        var a1 = orphanCandidate("att-a", "shareGone");
+        a1.getMetadata().getLabels()
+            .put(ShareManagerConstants.LABEL_SHARE_RETAINED, "true");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).fetch(eq(ShareLink.class), anyString());
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsSkipsWhenShareLookupFails() {
+        var a1 = orphanCandidate("att-a", "shareErr");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareErr"))
+            .thenReturn(Mono.error(new RuntimeException("db down")));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
     void uploadFailsWhenPolicyMissing() {
         when(client.fetch(Group.class, "share-share001"))
             .thenReturn(Mono.just(group("share-share001")));
@@ -220,6 +346,20 @@ class AttachmentUploadServiceTest {
             when(client.fetch(Attachment.class, attachment.getMetadata().getName()))
                 .thenReturn(Mono.just(attachment));
         }
+    }
+
+    private static Attachment shareAttachment(String name, String shareName) {
+        var attachment = groupAttachment(name);
+        attachment.getMetadata().setLabels(new HashMap<>(Map.of(
+            ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName)));
+        return attachment;
+    }
+
+    private static Attachment orphanCandidate(String name, String shareName) {
+        var attachment = attachment(name, "default-policy");
+        attachment.getMetadata().setLabels(new HashMap<>(Map.of(
+            ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName)));
+        return attachment;
     }
 
     private static Group group(String name) {

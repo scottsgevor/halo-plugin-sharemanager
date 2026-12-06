@@ -18,3 +18,8 @@ spec:
           label: 附件存储策略
           placeholder: default-policy
           help: "填写 Halo 附件存储策略名称（如 local 的 default-policy 或 S3/OSS 策略）；也可在分享管理页的「存储策略」入口选择。未配置或策略不存在时上传会被拒绝。"
+        - $formkit: checkbox
+          name: deleteShareAttachments
+          label: 删除分享时同时删除上传的附件
+          value: true
+          help: "关闭后，删除分享或移除条目时保留已上传的附件（附件变为未分组，可在附件库中管理）。从附件库导入的引用始终不受影响。"
