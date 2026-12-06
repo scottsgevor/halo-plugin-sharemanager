@@ -145,7 +145,8 @@ public class ShareSettingsService {
                             HttpStatus.BAD_REQUEST, "存储策略不存在: " + value)))
                         .then();
                 }
-                return validate.then(writeAttachmentPolicy(value));
+                // 懒装配：策略校验失败时不再读取插件 ConfigMap
+                return validate.then(Mono.defer(() -> writeAttachmentPolicy(value)));
             })
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
                 .filter(e -> {
