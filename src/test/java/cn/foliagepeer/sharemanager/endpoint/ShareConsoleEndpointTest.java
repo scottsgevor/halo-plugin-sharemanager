@@ -16,9 +16,14 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.http.codec.multipart.Part;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -29,6 +34,7 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.Policy;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -38,19 +44,60 @@ class ShareConsoleEndpointTest {
 
     private AttachmentUploadService attachmentUploadService;
 
+    private ShareSettingsService shareSettingsService;
+
+    private ReactiveExtensionClient client;
+
     private ShareConsoleEndpoint endpoint;
 
     @BeforeEach
     void setUp() {
         shareLinkService = mock(ShareLinkService.class);
         attachmentUploadService = mock(AttachmentUploadService.class);
+        shareSettingsService = mock(ShareSettingsService.class);
+        client = mock(ReactiveExtensionClient.class);
         endpoint = new ShareConsoleEndpoint(
             shareLinkService,
             mock(ShareStatsService.class),
             attachmentUploadService,
             mock(ShareZipService.class),
-            mock(ShareSettingsService.class),
-            mock(ReactiveExtensionClient.class));
+            shareSettingsService,
+            client);
+        when(shareSettingsService.current()).thenReturn(
+            new ShareSettingsService.PrefixState("share", null, "share", true));
+    }
+
+    @Test
+    void configForViewRoleHidesStoragePolicies() {
+        var request = mock(ServerRequest.class);
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "getConfig", request);
+
+        evaluate(response, "ROLE_sharemanager-role-view");
+
+        verify(client, never()).listAll(eq(Policy.class), any(), any());
+    }
+
+    @Test
+    void configForManageRoleListsStoragePolicies() {
+        when(client.listAll(eq(Policy.class), any(), any())).thenReturn(Flux.empty());
+        var request = mock(ServerRequest.class);
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "getConfig", request);
+
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(client).listAll(eq(Policy.class), any(), any());
+    }
+
+    private static void evaluate(Mono<?> mono, String... authorities) {
+        var granted = java.util.Arrays.stream(authorities)
+            .map(SimpleGrantedAuthority::new)
+            .toList();
+        var authentication = new UsernamePasswordAuthenticationToken("tester", "n/a", granted);
+        var context = new SecurityContextImpl(authentication);
+        mono.contextWrite(ReactiveSecurityContextHolder.withSecurityContext(Mono.just(context)))
+            .block();
     }
 
     @Test

@@ -21,7 +21,8 @@ public final class PasswordAccessPolicy {
     private PasswordAccessPolicy() {
     }
 
-    public static Mono<Boolean> mayReadPassword() {
+    /** 是否具备分享管理权限（manage 角色或超级管理员）。 */
+    public static Mono<Boolean> mayManage() {
         return ReactiveSecurityContextHolder.getContext()
             .map(SecurityContext::getAuthentication)
             .filter(Authentication::isAuthenticated)
@@ -29,6 +30,10 @@ public final class PasswordAccessPolicy {
             .map(PasswordAccessPolicy::hasManageRole)
             .defaultIfEmpty(false)
             .onErrorReturn(false);
+    }
+
+    public static Mono<Boolean> mayReadPassword() {
+        return mayManage();
     }
 
     private static boolean hasManageRole(Collection<? extends GrantedAuthority> authorities) {
