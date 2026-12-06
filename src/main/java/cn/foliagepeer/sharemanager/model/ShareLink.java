@@ -61,6 +61,14 @@ public class ShareLink extends AbstractExtension {
         private SourceType sourceType = SourceType.UPLOADED;
 
         private String sourceName;
+
+        /** Halo Attachment metadata.name；非空是文件可下载的必要条件。 */
+        @Schema(description = "Halo 附件 metadata.name，作为唯一存储句柄")
+        private String attachmentName;
+
+        /** 存储策略名，用于展示与排错。 */
+        @Schema(description = "Halo 附件存储策略 metadata.name")
+        private String policyName;
     }
 
     public enum SourceType {

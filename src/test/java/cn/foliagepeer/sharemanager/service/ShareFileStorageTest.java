@@ -1,10 +1,11 @@
 package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import cn.foliagepeer.sharemanager.util.FileNames;
-import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -30,15 +31,18 @@ class ShareFileStorageTest {
 
     @Test
     void uniquePathRenames() {
-        Set<String> existing = new HashSet<>();
-        existing.add("a.txt");
-        assertEquals("a (1).txt", FileNames.uniquePath("a.txt", existing));
-        existing.add("a (1).txt");
-        assertEquals("a (2).txt", FileNames.uniquePath("a.txt", existing));
-        existing.add("dir/b.md");
-        assertEquals("dir/b (1).md", FileNames.uniquePath("dir/b.md", existing));
-        assertEquals("no-ext (1)",
-            FileNames.uniquePath("no-ext", Set.of("no-ext")));
+        var pattern = "[a-z2-9]{8}";
+        var renamed = FileNames.uniquePath("a.txt", Set.of("a.txt"));
+        assertNotEquals("a.txt", renamed);
+        assertTrue(renamed.matches("a-" + pattern + "\\.txt"), renamed);
+
+        var dirRenamed = FileNames.uniquePath("dir/b.md", Set.of("dir/b.md"));
+        assertTrue(dirRenamed.matches("dir/b-" + pattern + "\\.md"), dirRenamed);
+
+        var noExt = FileNames.uniquePath("no-ext", Set.of("no-ext"));
+        assertTrue(noExt.matches("no-ext-" + pattern), noExt);
+
+        assertEquals("keep.txt", FileNames.uniquePath("keep.txt", Set.of("other.txt")));
     }
 
     @Test
