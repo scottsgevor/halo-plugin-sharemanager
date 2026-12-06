@@ -1,6 +1,5 @@
 package cn.foliagepeer.sharemanager.router;
 
-import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
