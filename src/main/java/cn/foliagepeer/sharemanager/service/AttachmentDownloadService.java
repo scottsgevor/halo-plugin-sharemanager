@@ -32,9 +32,15 @@ public class AttachmentDownloadService {
     private final AttachmentService attachmentService;
 
     public Mono<URI> resolve(ShareLink.Item item) {
+        if (item == null || !StringUtils.hasText(item.getAttachmentName())) {
+            return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
+                "文件已丢失，请重新上传"));
+        }
         return resolveOnce(item)
             .retryWhen(Retry.backoff(3, Duration.ofMillis(200))
-                .filter(AttachmentDownloadService::isNotFound));
+                .filter(AttachmentDownloadService::isNotFound)
+                // 重试耗尽后保留原始 404，避免退化为 500
+                .onRetryExhaustedThrow((spec, signal) -> signal.failure()));
     }
 
     public Mono<URI> resolveOnce(ShareLink.Item item) {

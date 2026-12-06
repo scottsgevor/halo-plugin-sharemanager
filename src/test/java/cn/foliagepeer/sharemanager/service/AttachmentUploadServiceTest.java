@@ -51,7 +51,7 @@ class AttachmentUploadServiceTest {
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("default-policy"));
         when(attachmentService.upload(eq("default-policy"), eq("share-share001"),
-            eq("dir/a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
+            eq("a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
             .thenReturn(Mono.just(attachment("att-1", "default-policy")));
 
         var result = service.upload("share001", "标题", "dir/a.txt",
@@ -59,6 +59,8 @@ class AttachmentUploadServiceTest {
 
         assertNotNull(result);
         assertEquals("att-1", result.getMetadata().getName());
+        assertEquals("a.txt", AttachmentUploadService.fileNameOf("dir/a.txt"));
+        assertEquals("file", AttachmentUploadService.fileNameOf("dir/"));
         var captor = ArgumentCaptor.forClass(Group.class);
         verify(client).create(captor.capture());
         var created = captor.getValue();

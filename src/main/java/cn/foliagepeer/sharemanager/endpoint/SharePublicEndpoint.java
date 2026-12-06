@@ -27,6 +27,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
@@ -169,7 +170,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .flatMap(uri -> {
                 shareStatsService.recordDownload(shareName);
                 shareStatsService.recordFileDownload(shareName, item.getId());
-                return ServerResponse.temporaryRedirect(uri).build();
+                return ServerResponse.status(HttpStatus.FOUND).location(uri).build();
             });
     }
 
@@ -177,12 +178,18 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                              List<ShareLink.Item> items,
                                              ServerRequest request) {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
-        var flux = shareZipStreamService.zipFlux(items);
-        shareStatsService.recordDownload(shareName);
-        return ServerResponse.ok()
-            .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(zipName))
-            .contentType(MediaType.APPLICATION_OCTET_STREAM)
-            .body(flux, DataBuffer.class);
+        return Flux.fromIterable(items)
+            .concatMap(item -> attachmentDownloadService.resolve(item)
+                .map(uri -> new ShareZipStreamService.ResolvedItem(item.getPath(), uri)))
+            .collectList()
+            .flatMap(resolved -> {
+                var flux = shareZipStreamService.zipFlux(resolved);
+                shareStatsService.recordDownload(shareName);
+                return ServerResponse.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(zipName))
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .body(flux, DataBuffer.class);
+            });
     }
 
     private static String contentDisposition(String fileName) {
