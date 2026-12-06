@@ -54,8 +54,7 @@ public class ShareManagerPlugin extends BasePlugin {
         schemeManager.register(FileStat.class);
         shareSettingsService.init();
         rateLimiter.startCleanup();
-        shareZipService.cleanupStaleTempFiles()
-            .subscribe(null, e -> log.warn("清理 ZIP 临时文件失败", e));
+        shareZipService.startCleanup();
         // 延迟执行，避免插件刚启动时索引未就绪导致 listAll 空跑
         Schedulers.parallel().schedule(() -> shareLinkService.migrateLegacyFingerprints()
                 .subscribe(result -> { }, e -> log.warn("提取码指纹后台迁移失败", e)),
@@ -65,6 +64,7 @@ public class ShareManagerPlugin extends BasePlugin {
     @Override
     public void stop() {
         rateLimiter.stopCleanup();
+        shareZipService.stopCleanup();
         schemeManager.unregister(Scheme.buildFromType(ShareLink.class));
         schemeManager.unregister(Scheme.buildFromType(ShareStat.class));
         schemeManager.unregister(Scheme.buildFromType(FileStat.class));
