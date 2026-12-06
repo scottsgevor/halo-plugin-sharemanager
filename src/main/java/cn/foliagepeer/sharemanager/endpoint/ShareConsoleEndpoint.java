@@ -5,17 +5,17 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.model.ShareStat;
-import cn.foliagepeer.sharemanager.service.AttachmentImportService;
+import cn.foliagepeer.sharemanager.service.AttachmentUploadService;
 import cn.foliagepeer.sharemanager.service.ShareFileStorage;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
+import cn.foliagepeer.sharemanager.service.ShareZipService;
 import cn.foliagepeer.sharemanager.util.Ids;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
-import java.io.IOException;
-import java.nio.file.Files;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -31,7 +31,8 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
+import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.Policy;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
 import run.halo.app.extension.ListOptions;
@@ -48,9 +49,9 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private final ShareStatsService shareStatsService;
 
-    private final ShareFileStorage fileStorage;
+    private final AttachmentUploadService attachmentUploadService;
 
-    private final AttachmentImportService attachmentImportService;
+    private final ShareZipService shareZipService;
 
     private final ShareSettingsService shareSettingsService;
 
@@ -81,11 +82,26 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> getConfig(ServerRequest request) {
         var current = shareSettingsService.current();
-        return ServerResponse.ok().contentType(APPLICATION_JSON)
-            .bodyValue(Map.of(
-                "sharePrefix", current.prefix(),
-                "configuredPrefix", current.configuredPrefix(),
-                "valid", current.valid()));
+        return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
+            .map(policy -> {
+                var displayName = policy.getSpec() == null
+                    ? null : policy.getSpec().getDisplayName();
+                return Map.of(
+                    "name", policy.getMetadata().getName(),
+                    "displayName", displayName == null
+                        ? policy.getMetadata().getName() : displayName);
+            })
+            .collectList()
+            .flatMap(policies -> {
+                var body = new HashMap<String, Object>();
+                body.put("sharePrefix", current.prefix());
+                body.put("configuredPrefix", current.configuredPrefix());
+                body.put("valid", current.valid());
+                var policy = shareSettingsService.currentAttachmentPolicyName();
+                body.put("attachmentPolicy", policy == null ? "" : policy);
+                body.put("availablePolicies", policies);
+                return ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(body);
+            });
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {
@@ -177,66 +193,70 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> uploadItems(ServerRequest request) {
         var name = request.pathVariable("name");
-        return request.multipartData()
-            .flatMap(parts -> {
-                var files = parts.getOrDefault("files", List.of()).stream()
-                    .filter(org.springframework.http.codec.multipart.FilePart.class::isInstance)
-                    .map(org.springframework.http.codec.multipart.FilePart.class::cast)
-                    .toList();
-                var paths = parts.getOrDefault("paths", List.of()).stream()
-                    .map(part -> part instanceof org.springframework.http.codec.multipart.FormFieldPart f
-                        ? f.value() : null)
-                    .filter(Objects::nonNull)
-                    .toList();
-                if (files.isEmpty()) {
-                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "未选择文件"));
-                }
-                var saves = new ArrayList<Mono<ShareLink.Item>>();
-                for (int i = 0; i < files.size(); i++) {
-                    var file = files.get(i);
-                    var rawPath = i < paths.size() ? paths.get(i) : file.filename();
-                    var sanitized = ShareFileStorage.sanitizeRelPath(rawPath);
-                    var itemPath = sanitized == null ? Ids.randomId(12) : sanitized;
-                    var itemId = Ids.randomId(8);
-                    saves.add(fileStorage.saveItem(name, itemId, file)
-                        .flatMap(saved -> Mono.fromCallable(() -> Files.size(saved))
-                            .subscribeOn(Schedulers.boundedElastic())
-                            .map(size -> {
-                                var item = new ShareLink.Item();
-                                item.setId(itemId);
-                                item.setPath(itemPath);
-                                item.setSize(size);
-                                item.setMediaType(ShareFileStorage.mediaTypeFor(itemPath));
-                                item.setSourceType(ShareLink.SourceType.UPLOADED);
-                                return item;
-                            })));
-                }
-                return Flux.concat(saves).collectList()
-                    .flatMap(items -> shareLinkService.appendItems(name, items));
-            })
+        return shareLinkService.findByName(name)
+            .flatMap(link -> request.multipartData()
+                .flatMap(parts -> {
+                    var files = parts.getOrDefault("files", List.of()).stream()
+                        .filter(org.springframework.http.codec.multipart.FilePart.class::isInstance)
+                        .map(org.springframework.http.codec.multipart.FilePart.class::cast)
+                        .toList();
+                    var paths = parts.getOrDefault("paths", List.of()).stream()
+                        .map(part -> part instanceof org.springframework.http.codec.multipart.FormFieldPart f
+                            ? f.value() : null)
+                        .filter(Objects::nonNull)
+                        .toList();
+                    if (files.isEmpty()) {
+                        return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "未选择文件"));
+                    }
+                    var uploaded = new ArrayList<Attachment>();
+                    var saves = new ArrayList<Mono<ShareLink.Item>>();
+                    for (int i = 0; i < files.size(); i++) {
+                        var file = files.get(i);
+                        var rawPath = i < paths.size() ? paths.get(i) : file.filename();
+                        var sanitized = ShareFileStorage.sanitizeRelPath(rawPath);
+                        var itemPath = sanitized == null ? Ids.randomId(12) : sanitized;
+                        saves.add(attachmentUploadService.upload(name,
+                                link.getSpec().getTitle(), itemPath, file.content(),
+                                file.headers().getContentType())
+                            .doOnNext(uploaded::add)
+                            .map(attachment -> {
+                                var size = attachment.getSpec() == null
+                                    || attachment.getSpec().getSize() == null
+                                    ? 0L : attachment.getSpec().getSize();
+                                return AttachmentUploadService.toItem(attachment,
+                                    itemPath, size);
+                            }));
+                    }
+                    return Flux.concat(saves).collectList()
+                        .flatMap(items -> shareLinkService.appendItems(name, items))
+                        .onErrorResume(e -> attachmentUploadService.cleanup(uploaded)
+                            .then(Mono.error(e)));
+                }))
             .flatMap(this::respond);
     }
 
     private Mono<ServerResponse> unzipItems(ServerRequest request) {
         var name = request.pathVariable("name");
-        return request.multipartData()
-            .flatMap(parts -> {
-                var zipPart = parts.getOrDefault("file", List.of()).stream()
-                    .filter(org.springframework.http.codec.multipart.FilePart.class::isInstance)
-                    .map(org.springframework.http.codec.multipart.FilePart.class::cast)
-                    .findFirst();
-                if (zipPart.isEmpty()) {
-                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "未上传 ZIP 文件"));
-                }
-                return fileStorage.extractZip(name, zipPart.get())
-                    .flatMap(items -> items.isEmpty()
-                        ? Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                        "ZIP 中没有有效文件"))
-                        : Mono.just(items));
-            })
-            .flatMap(items -> shareLinkService.appendItems(name, items))
+        return shareLinkService.findByName(name)
+            .flatMap(link -> request.multipartData()
+                .flatMap(parts -> {
+                    var zipPart = parts.getOrDefault("file", List.of()).stream()
+                        .filter(org.springframework.http.codec.multipart.FilePart.class::isInstance)
+                        .map(org.springframework.http.codec.multipart.FilePart.class::cast)
+                        .findFirst();
+                    if (zipPart.isEmpty()) {
+                        return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "未上传 ZIP 文件"));
+                    }
+                    return shareZipService.uploadZip(name, link.getSpec().getTitle(),
+                        zipPart.get());
+                })
+                .flatMap(items -> items.isEmpty()
+                    ? Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "ZIP 中没有有效文件"))
+                    : Mono.just(items))
+                .flatMap(items -> shareLinkService.appendItems(name, items)))
             .flatMap(this::respond);
     }
 
@@ -261,12 +281,38 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         "请选择要导入的附件"));
                 }
                 return Flux.fromIterable(names)
-                    .concatMap(attachmentName ->
-                        attachmentImportService.importAttachment(name, attachmentName))
+                    .concatMap(attachmentName -> client.fetch(Attachment.class,
+                            attachmentName)
+                        .switchIfEmpty(Mono.error(new ResponseStatusException(
+                            HttpStatus.BAD_REQUEST, "附件不存在: " + attachmentName)))
+                        .map(attachment -> toImportedItem(attachmentName, attachment)))
                     .collectList();
             })
             .flatMap(items -> shareLinkService.appendItems(name, items))
             .flatMap(this::respond);
+    }
+
+    /** 附件库导入 = 引用已有附件（Attachment），不复制内容。 */
+    private static ShareLink.Item toImportedItem(String attachmentName,
+                                                 Attachment attachment) {
+        var spec = attachment.getSpec();
+        var displayName = spec == null || spec.getDisplayName() == null
+            || spec.getDisplayName().isBlank()
+            ? attachmentName : spec.getDisplayName();
+        var path = ShareFileStorage.sanitizeRelPath(displayName);
+        if (path == null) {
+            path = Ids.randomId(12);
+        }
+        var item = new ShareLink.Item();
+        item.setId(Ids.randomId(8));
+        item.setPath(path);
+        item.setSize(spec == null || spec.getSize() == null ? 0L : spec.getSize());
+        item.setMediaType(spec == null ? null : spec.getMediaType());
+        item.setSourceType(ShareLink.SourceType.ATTACHMENT);
+        item.setSourceName(attachmentName);
+        item.setAttachmentName(attachmentName);
+        item.setPolicyName(spec == null ? null : spec.getPolicyName());
+        return item;
     }
 
     private Mono<ServerResponse> removeItem(ServerRequest request) {

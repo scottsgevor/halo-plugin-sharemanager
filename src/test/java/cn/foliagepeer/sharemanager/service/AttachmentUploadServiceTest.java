@@ -1,0 +1,126 @@
+package cn.foliagepeer.sharemanager.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.Group;
+import run.halo.app.core.extension.service.AttachmentService;
+import run.halo.app.extension.Metadata;
+import run.halo.app.extension.ReactiveExtensionClient;
+
+class AttachmentUploadServiceTest {
+
+    private AttachmentService attachmentService;
+
+    private ReactiveExtensionClient client;
+
+    private ShareSettingsService settingsService;
+
+    private AttachmentUploadService service;
+
+    @BeforeEach
+    void setUp() {
+        attachmentService = mock(AttachmentService.class);
+        client = mock(ReactiveExtensionClient.class);
+        settingsService = mock(ShareSettingsService.class);
+        service = new AttachmentUploadService(attachmentService, client, settingsService);
+    }
+
+    @Test
+    void uploadCreatesHiddenGroupAndUsesPolicy() {
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.empty());
+        when(client.create(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("default-policy"));
+        when(attachmentService.upload(eq("default-policy"), eq("share-share001"),
+            eq("dir/a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
+            .thenReturn(Mono.just(attachment("att-1", "default-policy")));
+
+        var result = service.upload("share001", "标题", "dir/a.txt",
+            Flux.empty(), MediaType.TEXT_PLAIN).block();
+
+        assertNotNull(result);
+        assertEquals("att-1", result.getMetadata().getName());
+        var captor = ArgumentCaptor.forClass(Group.class);
+        verify(client).create(captor.capture());
+        var created = captor.getValue();
+        assertEquals("share-share001", created.getMetadata().getName());
+        assertEquals("true", created.getMetadata().getLabels().get(Group.HIDDEN_LABEL));
+        assertEquals("分享：标题", created.getSpec().getDisplayName());
+    }
+
+    @Test
+    void uploadReusesExistingGroup() {
+        when(client.fetch(Group.class, "share-share001"))
+            .thenReturn(Mono.just(group("share-share001")));
+        when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
+        when(attachmentService.upload(eq("p"), eq("share-share001"), eq("a"),
+            anyFlux(), any()))
+            .thenReturn(Mono.just(attachment("att-2", "p")));
+
+        service.upload("share001", "t", "a", Flux.empty(), MediaType.TEXT_PLAIN).block();
+
+        verify(client, never()).create(any());
+    }
+
+    @Test
+    void uploadFailsWhenPolicyMissing() {
+        when(client.fetch(Group.class, "share-share001"))
+            .thenReturn(Mono.just(group("share-share001")));
+        when(settingsService.attachmentPolicyName())
+            .thenReturn(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "未配置存储策略")));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.upload("share001", "t", "a", Flux.empty(),
+                MediaType.TEXT_PLAIN).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(attachmentService, never()).upload(anyString(), any(), anyString(),
+            anyFlux(), any());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Flux<DataBuffer> anyFlux() {
+        return any(Flux.class);
+    }
+
+    private static Group group(String name) {
+        var group = new Group();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        group.setMetadata(metadata);
+        return group;
+    }
+
+    private static Attachment attachment(String name, String policyName) {
+        var attachment = new Attachment();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        attachment.setMetadata(metadata);
+        attachment.setSpec(new Attachment.AttachmentSpec());
+        attachment.getSpec().setPolicyName(policyName);
+        attachment.getSpec().setDisplayName("a.txt");
+        attachment.getSpec().setSize(3L);
+        attachment.getSpec().setMediaType("text/plain");
+        return attachment;
+    }
+}

@@ -1,0 +1,236 @@
+package cn.foliagepeer.sharemanager.service;
+
+import cn.foliagepeer.sharemanager.model.ShareLink;
+import cn.foliagepeer.sharemanager.util.FileNames;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
+import java.util.zip.ZipFile;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+import run.halo.app.core.extension.attachment.Attachment;
+
+/**
+ * ZIP 上传：先落临时文件，再逐 entry 流式上传到附件库；保留 zip bomb 防护与 GBK 回退。
+ */
+@Slf4j
+@Service
+public class ShareZipService {
+
+    private static final long DEFAULT_MAX_ENTRY_SIZE = 2L * 1024 * 1024 * 1024;
+
+    private static final long DEFAULT_MAX_TOTAL_UNCOMPRESSED = 4L * 1024 * 1024 * 1024;
+
+    private static final int DEFAULT_MAX_ENTRIES = 10_000;
+
+    private static final int BUFFER_SIZE = 64 * 1024;
+
+    private static final Charset GBK = Charset.forName("GBK");
+
+    private final AttachmentUploadService uploadService;
+
+    private final long maxEntrySize;
+
+    private final long maxTotalUncompressed;
+
+    private final int maxEntries;
+
+    public ShareZipService(AttachmentUploadService uploadService) {
+        this(uploadService, DEFAULT_MAX_ENTRY_SIZE, DEFAULT_MAX_TOTAL_UNCOMPRESSED,
+            DEFAULT_MAX_ENTRIES);
+    }
+
+    ShareZipService(AttachmentUploadService uploadService, long maxEntrySize,
+                    long maxTotalUncompressed, int maxEntries) {
+        this.uploadService = uploadService;
+        this.maxEntrySize = maxEntrySize;
+        this.maxTotalUncompressed = maxTotalUncompressed;
+        this.maxEntries = maxEntries;
+    }
+
+    public Mono<List<ShareLink.Item>> uploadZip(String shareName, String shareTitle,
+                                                FilePart zipPart) {
+        return Mono.defer(() -> {
+            Path temp;
+            try {
+                temp = Files.createTempFile("sharemanager-zip-", ".zip");
+            } catch (IOException e) {
+                return Mono.error(e);
+            }
+            return DataBufferUtils.write(zipPart.content(), temp)
+                .then(Mono.fromCallable(() -> openZip(temp))
+                    .subscribeOn(Schedulers.boundedElastic()))
+                .flatMap(zip -> uploadEntries(zip, shareName, shareTitle)
+                    .doFinally(signal -> closeQuietly(zip)))
+                .doFinally(signal -> deleteQuietly(temp));
+        });
+    }
+
+    private Mono<List<ShareLink.Item>> uploadEntries(ZipFile zip, String shareName,
+                                                     String shareTitle) {
+        if (zip.size() > maxEntries) {
+            return Mono.error(new IllegalArgumentException(
+                "ZIP 条目数超过限制（最大 " + maxEntries + "）"));
+        }
+        var paths = new HashSet<String>();
+        var totalBytes = new AtomicLong();
+        var uploaded = new ArrayList<Attachment>();
+        var items = new ArrayList<ShareLink.Item>();
+        return Mono.fromCallable(() -> Collections.list(zip.entries()))
+            .subscribeOn(Schedulers.boundedElastic())
+            .flatMapMany(Flux::fromIterable)
+            .filter(entry -> !entry.isDirectory())
+            .concatMap(entry -> {
+                var sanitized = ShareFileStorage.sanitizeRelPath(entry.getName());
+                if (sanitized == null) {
+                    log.warn("跳过非法 ZIP 条目: {}", entry.getName());
+                    return Mono.empty();
+                }
+                var path = FileNames.uniquePath(sanitized, paths);
+                paths.add(path);
+                return uploadEntry(zip, entry, shareName, shareTitle, path, totalBytes)
+                    .doOnNext(attachment -> {
+                        uploaded.add(attachment.attachment());
+                        items.add(attachment.item());
+                    })
+                    .then();
+            })
+            .collectList()
+            .onErrorResume(e -> uploadService.cleanup(uploaded)
+                .then(Mono.error(e)))
+            .thenReturn(items);
+    }
+
+    private Mono<UploadedEntry> uploadEntry(ZipFile zip, ZipEntry entry, String shareName,
+                                            String shareTitle, String path,
+                                            AtomicLong totalBytes) {
+        return Mono.fromCallable(() -> new BoundedEntryInputStream(
+                zip.getInputStream(entry), entry.getName(), totalBytes,
+                maxEntrySize, maxTotalUncompressed))
+            .subscribeOn(Schedulers.boundedElastic())
+            .flatMap(in -> {
+                var mediaType = MediaType.parseMediaType(
+                    ShareFileStorage.mediaTypeFor(path));
+                var content = DataBufferUtils.read(in,
+                        DefaultDataBufferFactory.sharedInstance, BUFFER_SIZE)
+                    .doFinally(signal -> closeQuietly(in));
+                return uploadService.upload(shareName, shareTitle, path, content, mediaType)
+                    .map(attachment -> new UploadedEntry(attachment,
+                        AttachmentUploadService.toItem(attachment, path, in.entryBytes())));
+            });
+    }
+
+    private static ZipFile openZip(Path path) throws IOException {
+        try {
+            return new ZipFile(path.toFile(), ZipFile.OPEN_READ, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException | ZipException e) {
+            log.info("ZIP 文件名按 UTF-8 解析失败，回退 GBK: {}", path.getFileName());
+            return new ZipFile(path.toFile(), ZipFile.OPEN_READ, GBK);
+        }
+    }
+
+    private static void closeQuietly(ZipFile zip) {
+        try {
+            zip.close();
+        } catch (IOException ignored) {
+            // ignore
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        try {
+            in.close();
+        } catch (IOException ignored) {
+            // ignore
+        }
+    }
+
+    private static void deleteQuietly(Path path) {
+        try {
+            if (path != null) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException ignored) {
+            // ignore
+        }
+    }
+
+    private record UploadedEntry(Attachment attachment, ShareLink.Item item) {
+    }
+
+    /**
+     * 单 entry 与累计解压大小上限。
+     */
+    private static final class BoundedEntryInputStream extends FilterInputStream {
+
+        private final String entryName;
+
+        private final AtomicLong totalBytes;
+
+        private final long maxEntrySize;
+
+        private final long maxTotalUncompressed;
+
+        private long entryBytes;
+
+        private BoundedEntryInputStream(InputStream in, String entryName,
+                                        AtomicLong totalBytes, long maxEntrySize,
+                                        long maxTotalUncompressed) {
+            super(in);
+            this.entryName = entryName;
+            this.totalBytes = totalBytes;
+            this.maxEntrySize = maxEntrySize;
+            this.maxTotalUncompressed = maxTotalUncompressed;
+        }
+
+        long entryBytes() {
+            return entryBytes;
+        }
+
+        @Override
+        public int read() throws IOException {
+            var value = super.read();
+            if (value != -1) {
+                account(1);
+            }
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            var read = super.read(buffer, offset, length);
+            if (read > 0) {
+                account(read);
+            }
+            return read;
+        }
+
+        private void account(long bytes) throws IOException {
+            entryBytes += bytes;
+            if (entryBytes > maxEntrySize) {
+                throw new IOException("ZIP 内单文件超过大小限制: " + entryName);
+            }
+            if (totalBytes.addAndGet(bytes) > maxTotalUncompressed) {
+                throw new IOException("ZIP 解压总大小超过限制");
+            }
+        }
+    }
+}

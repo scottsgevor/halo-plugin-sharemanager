@@ -43,6 +43,8 @@ class ShareLinkServiceTest {
 
     private ShareFileStorage fileStorage;
 
+    private AttachmentUploadService attachmentUploadService;
+
     private ShareLinkService service;
 
     @BeforeEach
@@ -50,8 +52,9 @@ class ShareLinkServiceTest {
         client = mock(ReactiveExtensionClient.class);
         tokenService = new ShareTokenService(() -> tempDir);
         fileStorage = new ShareFileStorage(() -> tempDir);
+        attachmentUploadService = mock(AttachmentUploadService.class);
         service = new ShareLinkService(client, tokenService,
-            mock(ShareStatsService.class), fileStorage);
+            mock(ShareStatsService.class), fileStorage, attachmentUploadService);
     }
 
     @Test
@@ -69,6 +72,22 @@ class ShareLinkServiceTest {
 
         assertEquals(HttpStatus.NOT_FOUND, error.getStatusCode());
         assertFalse(Files.exists(orphan));
+    }
+
+    @Test
+    void appendItemsFailureDeletesUploadedAttachment() {
+        when(client.fetch(ShareLink.class, "missing2")).thenReturn(Mono.empty());
+        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.empty());
+        var item = new ShareLink.Item();
+        item.setId("item0004");
+        item.setPath("a.txt");
+        item.setSourceType(ShareLink.SourceType.UPLOADED);
+        item.setAttachmentName("att-1");
+
+        assertThrows(ResponseStatusException.class,
+            () -> service.appendItems("missing2", List.of(item)).block());
+
+        verify(attachmentUploadService).deleteAttachment("att-1");
     }
 
     @Test

@@ -7,10 +7,14 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.attachment.Policy;
+import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.plugin.PluginConfigUpdatedEvent;
 import run.halo.app.plugin.ReactiveSettingFetcher;
 
@@ -34,15 +38,21 @@ public class ShareSettingsService {
 
     private final ReactiveSettingFetcher settingFetcher;
 
+    private final ReactiveExtensionClient client;
+
     private final AtomicReference<PrefixState> state =
         new AtomicReference<>(compile(ShareManagerConstants.DEFAULT_SHARE_PREFIX,
             ShareManagerConstants.DEFAULT_SHARE_PREFIX, true));
 
-    public ShareSettingsService(ReactiveSettingFetcher settingFetcher) {
+    private final AtomicReference<String> attachmentPolicy = new AtomicReference<>();
+
+    public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
+        ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
+        this.client = client;
     }
 
-    public record BasicSettings(String sharePrefix) {
+    public record BasicSettings(String sharePrefix, String attachmentPolicyName) {
     }
 
     public void init() {
@@ -63,6 +73,9 @@ public class ShareSettingsService {
                 var effective =
                     normalized.orElse(ShareManagerConstants.DEFAULT_SHARE_PREFIX);
                 state.set(compile(effective, configured, normalized.isPresent()));
+                var policy = settings == null || settings.attachmentPolicyName() == null
+                    ? null : settings.attachmentPolicyName().trim();
+                attachmentPolicy.set(policy == null || policy.isEmpty() ? null : policy);
             })
             .onErrorResume(e -> {
                 log.warn("读取分享前缀设置失败，沿用当前值", e);
@@ -82,6 +95,25 @@ public class ShareSettingsService {
 
     public String currentPrefix() {
         return state.get().prefix();
+    }
+
+    public String currentAttachmentPolicyName() {
+        return attachmentPolicy.get();
+    }
+
+    /**
+     * 上传可用的存储策略：未配置或策略不存在时返回 400。
+     */
+    public Mono<String> attachmentPolicyName() {
+        var configured = attachmentPolicy.get();
+        if (configured == null) {
+            return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "未配置存储策略"));
+        }
+        return client.fetch(Policy.class, configured)
+            .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "存储策略不存在: " + configured)))
+            .thenReturn(configured);
     }
 
     public static Optional<String> normalize(String raw) {
