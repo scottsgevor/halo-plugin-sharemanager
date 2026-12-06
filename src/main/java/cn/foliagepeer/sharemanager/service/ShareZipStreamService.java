@@ -1,6 +1,5 @@
 package cn.foliagepeer.sharemanager.service;
 
-import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.util.FileNames;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -35,13 +34,9 @@ import reactor.core.scheduler.Schedulers;
 @RequiredArgsConstructor
 public class ShareZipStreamService {
 
-    private static final Duration RESOLVE_TIMEOUT = Duration.ofSeconds(30);
-
     private static final Duration READ_TIMEOUT = Duration.ofMinutes(10);
 
     private static final int CHUNK_SIZE = 64 * 1024;
-
-    private final AttachmentDownloadService attachmentDownloadService;
 
     private final WebClient webClient = WebClient.builder()
         .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(256 * 1024))
@@ -50,23 +45,28 @@ public class ShareZipStreamService {
     @Value("${server.port:8090}")
     private int serverPort;
 
-    public Flux<DataBuffer> zipFlux(List<ShareLink.Item> items) {
+    /** ZIP 条目：展示路径 + 已解析下载地址。 */
+    public record ResolvedItem(String path, URI uri) {
+    }
+
+    public Flux<DataBuffer> zipFlux(List<ResolvedItem> items) {
         var sink = Sinks.many().unicast()
             .<DataBuffer>onBackpressureBuffer(new ArrayBlockingQueue<>(16));
         Schedulers.boundedElastic().schedule(() -> writeZip(items, sink));
         return sink.asFlux();
     }
 
-    private void writeZip(List<ShareLink.Item> items, Sinks.Many<DataBuffer> sink) {
+    private void writeZip(List<ResolvedItem> items, Sinks.Many<DataBuffer> sink) {
         try (var zip = new ZipOutputStream(
             new SinkOutputStream(sink, DefaultDataBufferFactory.sharedInstance),
             StandardCharsets.UTF_8)) {
             var names = new HashSet<String>();
             for (var item : items) {
                 var entryName = FileNames.uniquePath(
-                    item.getPath() == null ? item.getId() : item.getPath(), names);
+                    item.path() == null || item.path().isBlank() ? "file" : item.path(),
+                    names);
                 names.add(entryName);
-                var uri = resolveUri(item);
+                var uri = absolute(item.uri());
                 zip.putNextEntry(new ZipEntry(entryName));
                 webClient.get().uri(uri).retrieve()
                     .bodyToFlux(DataBuffer.class)
@@ -89,8 +89,7 @@ public class ShareZipStreamService {
         sink.tryEmitComplete();
     }
 
-    private URI resolveUri(ShareLink.Item item) {
-        var uri = attachmentDownloadService.resolve(item).block(RESOLVE_TIMEOUT);
+    private URI absolute(URI uri) {
         if (uri == null) {
             throw new IllegalStateException("无法解析下载地址");
         }

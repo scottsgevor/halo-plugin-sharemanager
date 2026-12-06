@@ -41,7 +41,7 @@ public class AttachmentUploadService {
         return ensureGroup(shareName, shareTitle)
             .flatMap(groupName -> shareSettingsService.attachmentPolicyName()
                 .flatMap(policyName -> attachmentService.upload(policyName, groupName,
-                    displayPath, content, mediaType)));
+                    fileNameOf(displayPath), content, mediaType)));
     }
 
     public Mono<String> ensureGroup(String shareName, String shareTitle) {
@@ -70,6 +70,19 @@ public class AttachmentUploadService {
 
     public static String groupName(String shareName) {
         return GROUP_PREFIX + shareName;
+    }
+
+    /**
+     * Halo 附件文件名不允许包含路径分隔符：仅取展示路径的最后一段作为 filename。
+     */
+    static String fileNameOf(String displayPath) {
+        if (!StringUtils.hasText(displayPath)) {
+            return "file";
+        }
+        var normalized = displayPath.replace('\\', '/');
+        var slash = normalized.lastIndexOf('/');
+        var name = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        return name.isBlank() ? "file" : name;
     }
 
     public static ShareLink.Item toItem(Attachment attachment, String path, long size) {
