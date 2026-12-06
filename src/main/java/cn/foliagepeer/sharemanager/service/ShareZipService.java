@@ -129,7 +129,7 @@ public class ShareZipService {
             .flatMap(in -> {
                 var mediaType = MediaType.parseMediaType(
                     ShareFileStorage.mediaTypeFor(path));
-                var content = DataBufferUtils.readInputStream(in,
+                var content = DataBufferUtils.readInputStream(() -> in,
                         DefaultDataBufferFactory.sharedInstance, BUFFER_SIZE)
                     .doFinally(signal -> closeQuietly(in));
                 return uploadService.upload(shareName, shareTitle, path, content, mediaType)
