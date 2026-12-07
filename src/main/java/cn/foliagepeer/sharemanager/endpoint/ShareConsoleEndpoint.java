@@ -164,7 +164,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 .switchIfEmpty(Mono.error(new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "存储策略不存在: " + policyName.trim())))
                 .then();
-        return validate.then(shareSettingsService.updateBasicSettings(fields));
+        return validate.then(Mono.defer(() ->
+            shareSettingsService.updateBasicSettings(fields)));
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {
