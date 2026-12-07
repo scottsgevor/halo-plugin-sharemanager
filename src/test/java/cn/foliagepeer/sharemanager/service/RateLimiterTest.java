@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 class RateLimiterTest {
 
     @Test
-    void isBlockedDoesNotCreateKey() {
+    void isBlockedDoesNotCreateKey() throws Exception {
         var limiter = new RateLimiter();
 
         assertFalse(limiter.isBlocked("ip|1.2.3.4|slug", 5, Duration.ofMinutes(1)));
@@ -42,7 +42,7 @@ class RateLimiterTest {
     }
 
     @Test
-    void keySpaceBoundedByLruEviction() {
+    void keySpaceBoundedByLruEviction() throws Exception {
         var limiter = new RateLimiter();
         for (int i = 0; i < 10_050; i++) {
             limiter.recordFailure("key-" + i);
