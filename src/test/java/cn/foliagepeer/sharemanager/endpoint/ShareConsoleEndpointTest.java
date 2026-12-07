@@ -3,8 +3,8 @@ package cn.foliagepeer.sharemanager.endpoint;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -19,8 +19,10 @@ import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -115,55 +117,99 @@ class ShareConsoleEndpointTest {
             () -> evaluate(response, "ROLE_sharemanager-role-view"));
 
         assertEquals(403, error.getStatusCode().value());
-        verify(shareSettingsService, never()).updateAttachmentPolicy(anyString());
+        verify(shareSettingsService, never()).updateBasicSettings(anyMap());
     }
 
     @Test
-    void updateConfigWritesForManageRole() {
-        when(shareSettingsService.updateAttachmentPolicy("s3-policy"))
-            .thenReturn(Mono.empty());
-        var request = mock(ServerRequest.class);
-        when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
-            .thenReturn(Mono.just(
-                new ShareConsoleEndpoint.ConfigUpdateRequest("s3-policy", null)));
+    @SuppressWarnings("unchecked")
+    void updateConfigWritesPolicyForManageRole() {
+        when(client.fetch(Policy.class, "s3-policy"))
+            .thenReturn(Mono.just(policy("s3-policy")));
+        when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
+        var request = updateRequest("s3-policy", null);
         var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
             endpoint, "updateConfig", request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
-        verify(shareSettingsService).updateAttachmentPolicy("s3-policy");
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(shareSettingsService).updateBasicSettings(captor.capture());
+        assertEquals(Map.of("attachmentPolicyName", "s3-policy"), captor.getValue());
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     void updateConfigWritesDeleteSetting() {
-        when(shareSettingsService.updateDeleteShareAttachments(false))
-            .thenReturn(Mono.empty());
-        var request = mock(ServerRequest.class);
-        when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
-            .thenReturn(Mono.just(
-                new ShareConsoleEndpoint.ConfigUpdateRequest(null, false)));
+        when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
+        var request = updateRequest(null, false);
         var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
             endpoint, "updateConfig", request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
-        verify(shareSettingsService).updateDeleteShareAttachments(false);
-        verify(shareSettingsService, never()).updateAttachmentPolicy(anyString());
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(shareSettingsService).updateBasicSettings(captor.capture());
+        assertEquals(Map.of("deleteShareAttachments", false), captor.getValue());
+        verify(client, never()).fetch(eq(Policy.class), anyString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateConfigWritesBothFieldsAtomically() {
+        when(client.fetch(Policy.class, "default-policy"))
+            .thenReturn(Mono.just(policy("default-policy")));
+        when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
+        var request = updateRequest("default-policy", false);
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "updateConfig", request);
+
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(shareSettingsService).updateBasicSettings(captor.capture());
+        assertEquals(Map.of("attachmentPolicyName", "default-policy",
+            "deleteShareAttachments", false), captor.getValue());
+    }
+
+    @Test
+    void updateConfigRejectsInvalidPolicyAtomically() {
+        when(client.fetch(Policy.class, "missing")).thenReturn(Mono.empty());
+        var request = updateRequest("missing", false);
+        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
+            endpoint, "updateConfig", request);
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> evaluate(response, "ROLE_sharemanager-role-manage"));
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(shareSettingsService, never()).updateBasicSettings(anyMap());
     }
 
     @Test
     void updateConfigIgnoresNullFields() {
-        var request = mock(ServerRequest.class);
-        when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
-            .thenReturn(Mono.just(
-                new ShareConsoleEndpoint.ConfigUpdateRequest(null, null)));
+        var request = updateRequest(null, null);
         var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
             endpoint, "updateConfig", request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
-        verify(shareSettingsService, never()).updateAttachmentPolicy(anyString());
-        verify(shareSettingsService, never()).updateDeleteShareAttachments(anyBoolean());
+        verify(shareSettingsService, never()).updateBasicSettings(anyMap());
+    }
+
+    private static ServerRequest updateRequest(String policyName, Boolean delete) {
+        var request = mock(ServerRequest.class);
+        when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
+            .thenReturn(Mono.just(new ShareConsoleEndpoint.ConfigUpdateRequest(
+                policyName, delete)));
+        return request;
+    }
+
+    private static Policy policy(String name) {
+        var policy = new Policy();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        policy.setMetadata(metadata);
+        return policy;
     }
 
     private static void evaluate(Mono<?> mono, String... authorities) {

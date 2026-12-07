@@ -3,7 +3,9 @@ package cn.foliagepeer.sharemanager.service;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
@@ -76,31 +78,49 @@ public class ShareSettingsService {
     }
 
     public Mono<Void> refresh() {
-        return settingFetcher.fetch("basic", BasicSettings.class)
-            .doOnNext(settings -> {
-                var raw = settings == null ? null : settings.sharePrefix();
-                var normalized = normalize(raw);
-                if (normalized.isEmpty()) {
-                    log.warn("非法分享前缀 [{}]，回退默认值 {}", raw,
-                        ShareManagerConstants.DEFAULT_SHARE_PREFIX);
-                }
-                var configured = raw == null || raw.isBlank()
-                    ? ShareManagerConstants.DEFAULT_SHARE_PREFIX : raw.trim();
-                var effective =
-                    normalized.orElse(ShareManagerConstants.DEFAULT_SHARE_PREFIX);
-                state.set(compile(effective, configured, normalized.isPresent()));
-                var policy = settings == null || settings.attachmentPolicyName() == null
-                    ? null : settings.attachmentPolicyName().trim();
-                attachmentPolicy.set(policy == null || policy.isEmpty() ? null : policy);
-                deleteShareAttachments.set(settings == null
-                    || settings.deleteShareAttachments() == null
-                    || settings.deleteShareAttachments());
-            })
+        return refreshSettings()
             .onErrorResume(e -> {
                 log.warn("读取分享前缀设置失败，沿用当前值", e);
                 return Mono.empty();
             })
             .then();
+    }
+
+    /** 严格刷新：写入成功后使用；读取失败不会被吞掉，由调用方返回 500。 */
+    private Mono<Void> refreshStrict() {
+        return refreshSettings()
+            .switchIfEmpty(Mono.error(new ResponseStatusException(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "配置已写入，但未能重新读取设置，请重试")))
+            .onErrorMap(e -> e instanceof ResponseStatusException ? e
+                : new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "配置已写入，但刷新设置缓存失败，请重试", e))
+            .then();
+    }
+
+    private Mono<BasicSettings> refreshSettings() {
+        return settingFetcher.fetch("basic", BasicSettings.class)
+            .doOnNext(this::applySettings);
+    }
+
+    private void applySettings(BasicSettings settings) {
+        var raw = settings == null ? null : settings.sharePrefix();
+        var normalized = normalize(raw);
+        if (normalized.isEmpty()) {
+            log.warn("非法分享前缀 [{}]，回退默认值 {}", raw,
+                ShareManagerConstants.DEFAULT_SHARE_PREFIX);
+        }
+        var configured = raw == null || raw.isBlank()
+            ? ShareManagerConstants.DEFAULT_SHARE_PREFIX : raw.trim();
+        var effective =
+            normalized.orElse(ShareManagerConstants.DEFAULT_SHARE_PREFIX);
+        state.set(compile(effective, configured, normalized.isPresent()));
+        var policy = settings == null || settings.attachmentPolicyName() == null
+            ? null : settings.attachmentPolicyName().trim();
+        attachmentPolicy.set(policy == null || policy.isEmpty() ? null : policy);
+        deleteShareAttachments.set(settings == null
+            || settings.deleteShareAttachments() == null
+            || settings.deleteShareAttachments());
     }
 
     @EventListener
@@ -150,32 +170,47 @@ public class ShareSettingsService {
     public Mono<Void> updateAttachmentPolicy(String attachmentPolicyName) {
         var value = attachmentPolicyName == null ? "" : attachmentPolicyName.trim();
         return Mono.defer(() -> {
-                Mono<Void> validate = Mono.empty();
-                if (!value.isEmpty()) {
-                    validate = client.fetch(Policy.class, value)
-                        .switchIfEmpty(Mono.error(new ResponseStatusException(
-                            HttpStatus.BAD_REQUEST, "存储策略不存在: " + value)))
-                        .then();
-                }
-                // 懒装配：策略校验失败时不再读取插件 ConfigMap
-                return validate.then(Mono.defer(() ->
-                    writeBasicField("attachmentPolicyName", value)));
-            })
-            .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
-                .filter(ShareSettingsService::isWriteConflict))
-            .then(Mono.defer(this::refresh));
+            Mono<Void> validate = Mono.empty();
+            if (!value.isEmpty()) {
+                validate = client.fetch(Policy.class, value)
+                    .switchIfEmpty(Mono.error(new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "存储策略不存在: " + value)))
+                    .then();
+            }
+            return validate.then(Mono.defer(() ->
+                updateBasicSettings(Map.of("attachmentPolicyName", value))));
+        });
     }
 
     /**
      * 更新「删除分享时是否删除附件」开关。
-     * 只覆盖 basic 组内的 deleteShareAttachments，保留其他字段；
-     * 写入后统一通过 {@link #refresh()} 重新读取，保证缓存单一数据源。
+     * 只覆盖 basic 组内的 deleteShareAttachments，保留其他字段。
      */
     public Mono<Void> updateDeleteShareAttachments(boolean delete) {
-        return Mono.defer(() -> writeBasicField("deleteShareAttachments", delete))
+        return updateBasicSettings(Map.of("deleteShareAttachments", delete));
+    }
+
+    /**
+     * 原子更新 basic 组内的多个字段：一次 ConfigMap 读改写，避免部分生效。
+     * null 条目会被忽略（不会写成空串）；写入成功后严格刷新缓存，失败则报 500。
+     */
+    public Mono<Void> updateBasicSettings(Map<String, Object> fields) {
+        if (fields == null || fields.isEmpty()) {
+            return Mono.empty();
+        }
+        var effective = new LinkedHashMap<String, Object>();
+        fields.forEach((field, value) -> {
+            if (field != null && value != null) {
+                effective.put(field, value);
+            }
+        });
+        if (effective.isEmpty()) {
+            return Mono.empty();
+        }
+        return Mono.defer(() -> writeBasicFields(effective))
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
                 .filter(ShareSettingsService::isWriteConflict))
-            .then(Mono.defer(this::refresh));
+            .then(Mono.defer(this::refreshStrict));
     }
 
     private static boolean isWriteConflict(Throwable e) {
@@ -184,7 +219,7 @@ public class ShareSettingsService {
             || simpleName.contains("AlreadyExists");
     }
 
-    private Mono<Void> writeBasicField(String field, Object value) {
+    private Mono<Void> writeBasicFields(Map<String, Object> fields) {
         return client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
             .switchIfEmpty(Mono.error(new ResponseStatusException(
                 HttpStatus.INTERNAL_SERVER_ERROR, "插件未安装")))
@@ -201,7 +236,7 @@ public class ShareSettingsService {
                             ? new HashMap<String, String>()
                             : new HashMap<>(configMap.getData());
                         var basic = basicNode(data.get("basic"));
-                        putBasicValue(basic, field, value);
+                        fields.forEach((field, value) -> putBasicValue(basic, field, value));
                         data.put("basic", toJson(basic));
                         configMap.setData(data);
                         return client.update(configMap);
@@ -212,7 +247,7 @@ public class ShareSettingsService {
                         metadata.setName(configMapName);
                         configMap.setMetadata(metadata);
                         var basic = MAPPER.createObjectNode();
-                        putBasicValue(basic, field, value);
+                        fields.forEach((field, value) -> putBasicValue(basic, field, value));
                         var data = new HashMap<String, String>();
                         data.put("basic", toJson(basic));
                         configMap.setData(data);
