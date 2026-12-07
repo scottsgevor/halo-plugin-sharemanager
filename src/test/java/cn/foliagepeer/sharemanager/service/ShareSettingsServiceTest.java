@@ -145,9 +145,17 @@ class ShareSettingsServiceTest {
     private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
                                     String attachmentPolicyName,
                                     Boolean deleteShareAttachments) {
+        stubFetcher(fetcher, sharePrefix, attachmentPolicyName, deleteShareAttachments, null);
+    }
+
+    private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
+                                    String attachmentPolicyName,
+                                    Boolean deleteShareAttachments,
+                                    String trustedProxyCidrs) {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                sharePrefix, attachmentPolicyName, deleteShareAttachments)));
+                sharePrefix, attachmentPolicyName, deleteShareAttachments,
+                trustedProxyCidrs)));
     }
 
     @Test
@@ -333,7 +341,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null)));
+                "share", null, null, null)));
 
         service.refresh().block();
 
@@ -347,11 +355,36 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, false)));
+                "share", null, false, null)));
 
         service.refresh().block();
 
         assertFalse(service.shouldDeleteShareAttachments());
+    }
+
+    @Test
+    void trustedProxiesParsedAndInvalidEntriesIgnored() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        stubFetcher(fetcher, "share", null, null,
+            "172.17.0.0/16, bogus, 10.0.0.0/8");
+
+        service.refresh().block();
+
+        assertEquals(2, service.trustedProxies().size());
+    }
+
+    @Test
+    void trustedProxiesEmptyByDefault() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        stubFetcher(fetcher, "share", null, null);
+
+        service.refresh().block();
+
+        assertTrue(service.trustedProxies().isEmpty());
     }
 
     private static JsonMapper jsonMapper() {

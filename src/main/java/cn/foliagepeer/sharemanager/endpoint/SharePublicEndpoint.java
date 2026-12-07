@@ -7,6 +7,7 @@ import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.service.AttachmentDownloadService;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
+import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipStreamService;
 import cn.foliagepeer.sharemanager.util.ClientIpResolver;
@@ -37,6 +38,12 @@ import run.halo.app.extension.GroupVersion;
 @RequiredArgsConstructor
 public class SharePublicEndpoint implements CustomEndpoint {
 
+    private static final Duration VERIFY_WINDOW = Duration.ofMinutes(1);
+
+    private static final int PER_IP_FAILURES = 5;
+
+    private static final int GLOBAL_FAILURES = 120;
+
     private final ShareLinkService shareLinkService;
 
     private final ShareStatsService shareStatsService;
@@ -46,6 +53,8 @@ public class SharePublicEndpoint implements CustomEndpoint {
     private final ShareZipStreamService shareZipStreamService;
 
     private final RateLimiter rateLimiter;
+
+    private final ShareSettingsService shareSettingsService;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -76,7 +85,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                 List<FileVo> items) {
     }
 
-    private Mono<ServerResponse> verify(ServerRequest request) {
+    Mono<ServerResponse> verify(ServerRequest request) {
         return request.bodyToMono(VerifyRequest.class)
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "请求体不能为空")))
@@ -85,32 +94,39 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "分享标识不能为空"));
                 }
-                var ip = ClientIpResolver.resolve(request.exchange());
-                if (!rateLimiter.tryAcquire(ip + "|" + body.slug(), 5,
-                    Duration.ofMinutes(1))) {
-                    return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
-                        .contentType(APPLICATION_JSON)
-                        .bodyValue(Map.of("message", "尝试次数过多，请稍后再试"));
-                }
                 return shareLinkService.findBySlug(body.slug())
                     .switchIfEmpty(Mono.error(new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "分享不存在")))
-                    .flatMap(link -> {
-                        ShareLinkService.assertAvailable(link);
-                        if (!link.getSpec().isPasswordEnabled()) {
-                            return ServerResponse.ok().contentType(APPLICATION_JSON)
-                                .bodyValue(new VerifyResponse(""));
-                        }
-                        if (!shareLinkService.verifyPassword(link, body.password())) {
-                            return ServerResponse.status(HttpStatus.FORBIDDEN)
-                                .contentType(APPLICATION_JSON)
-                                .bodyValue(Map.of("message", "提取码错误"));
-                        }
-                        return ServerResponse.ok().contentType(APPLICATION_JSON)
-                            .bodyValue(new VerifyResponse(
-                                shareLinkService.issueToken(link)));
-                    });
+                    .flatMap(link -> verifyPassword(link, body, request));
             });
+    }
+
+    private Mono<ServerResponse> verifyPassword(ShareLink link, VerifyRequest body,
+                                                ServerRequest request) {
+        ShareLinkService.assertAvailable(link);
+        if (!link.getSpec().isPasswordEnabled()) {
+            return ServerResponse.ok().contentType(APPLICATION_JSON)
+                .bodyValue(new VerifyResponse(""));
+        }
+        var ip = ClientIpResolver.bucket(ClientIpResolver.resolve(
+            request.exchange(), shareSettingsService.trustedProxies()));
+        var ipKey = "ip|" + ip + "|" + body.slug();
+        var failKey = "fail|" + body.slug();
+        if (rateLimiter.isBlocked(ipKey, PER_IP_FAILURES, VERIFY_WINDOW)
+            || rateLimiter.isBlocked(failKey, GLOBAL_FAILURES, VERIFY_WINDOW)) {
+            return ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
+                .contentType(APPLICATION_JSON)
+                .bodyValue(Map.of("message", "尝试次数过多，请稍后再试"));
+        }
+        if (!shareLinkService.verifyPassword(link, body.password())) {
+            rateLimiter.recordFailure(ipKey);
+            rateLimiter.recordFailure(failKey);
+            return ServerResponse.status(HttpStatus.FORBIDDEN)
+                .contentType(APPLICATION_JSON)
+                .bodyValue(Map.of("message", "提取码错误"));
+        }
+        return ServerResponse.ok().contentType(APPLICATION_JSON)
+            .bodyValue(new VerifyResponse(shareLinkService.issueToken(link)));
     }
 
     private Mono<ServerResponse> files(ServerRequest request) {
