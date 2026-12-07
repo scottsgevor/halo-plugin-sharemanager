@@ -11,8 +11,10 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import lombok.RequiredArgsConstructor;
@@ -24,11 +26,15 @@ import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.SignalType;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
 
 /**
  * 分享整包 ZIP 流式打包：不落临时文件，每次仅缓冲一个 64KB chunk。
+ *
+ * <p>并发槽位在创建时同步获取（保留 429 语义），生命周期绑定到写线程：
+ * 写线程等待响应订阅后才开始打包，结束/中止后统一释放槽位。
  */
 @Slf4j
 @Service
@@ -40,6 +46,9 @@ public class ShareZipStreamService {
     private static final int CHUNK_SIZE = 64 * 1024;
 
     private static final int MAX_CONCURRENT_ZIPS = 3;
+
+    /** 等待响应订阅的最长时间；超时后写线程自行退出并释放槽位。 */
+    Duration subscribeTimeout = Duration.ofSeconds(10);
 
     private final Semaphore slots = new Semaphore(MAX_CONCURRENT_ZIPS);
 
@@ -63,7 +72,7 @@ public class ShareZipStreamService {
     }
 
     /**
-     * 创建 ZIP 流。并发槽位在创建时获取、在流结束/取消时释放；
+     * 创建 ZIP 流。并发槽位在创建时同步获取、在写线程退出时释放；
      * 槽位耗尽时同步抛出 {@link IllegalStateException}，由调用方转为 429。
      */
     public Flux<DataBuffer> zipFlux(List<ResolvedItem> items) {
@@ -72,42 +81,121 @@ public class ShareZipStreamService {
         }
         var sink = Sinks.many().unicast()
             .<DataBuffer>onBackpressureBuffer(new ArrayBlockingQueue<>(16));
-        Schedulers.boundedElastic().schedule(() -> writeZip(items, sink));
-        return sink.asFlux().doFinally(signal -> slots.release());
+        var session = new ZipSession(items, sink);
+        try {
+            session.start();
+        } catch (RuntimeException e) {
+            slots.release();
+            throw e;
+        }
+        return sink.asFlux()
+            .doOnSubscribe(subscription -> session.onSubscribed())
+            .doFinally(signal -> {
+                if (signal == SignalType.CANCEL) {
+                    session.abort();
+                }
+            });
     }
 
-    private void writeZip(List<ResolvedItem> items, Sinks.Many<DataBuffer> sink) {
-        try (var zip = new ZipOutputStream(
-            new SinkOutputStream(sink, DefaultDataBufferFactory.sharedInstance),
-            StandardCharsets.UTF_8)) {
-            var names = new HashSet<String>();
-            for (var item : items) {
-                var entryName = FileNames.uniquePath(
-                    item.path() == null || item.path().isBlank() ? "file" : item.path(),
-                    names);
-                names.add(entryName);
-                var uri = absolute(item.uri());
-                zip.putNextEntry(new ZipEntry(entryName));
-                webClient.get().uri(uri).retrieve()
-                    .bodyToFlux(DataBuffer.class)
-                    .map(ShareZipStreamService::readBytes)
-                    .doOnNext(bytes -> {
-                        try {
-                            zip.write(bytes);
-                        } catch (IOException e) {
-                            throw new UncheckedIOException(e);
-                        }
-                    })
-                    .blockLast(READ_TIMEOUT);
-                zip.closeEntry();
-            }
-        } catch (Exception e) {
-            // 不打印完整 URL（预签名 URL 的 query 含凭证）
-            log.warn("ZIP 流式打包失败: {}", redact(e));
-            sink.tryEmitError(e);
-            return;
+    private final class ZipSession {
+
+        private final List<ResolvedItem> items;
+
+        private final Sinks.Many<DataBuffer> sink;
+
+        private final CountDownLatch subscribed = new CountDownLatch(1);
+
+        private volatile Thread worker;
+
+        private volatile boolean aborted;
+
+        private ZipSession(List<ResolvedItem> items, Sinks.Many<DataBuffer> sink) {
+            this.items = items;
+            this.sink = sink;
         }
-        sink.tryEmitComplete();
+
+        private void start() {
+            Schedulers.boundedElastic().schedule(this::run);
+        }
+
+        private void run() {
+            worker = Thread.currentThread();
+            try {
+                if (!awaitSubscription() || aborted) {
+                    sink.tryEmitError(new IllegalStateException("响应未订阅，ZIP 打包取消"));
+                    return;
+                }
+                writeZip();
+            } finally {
+                // blockLast 被中断时 Reactor 会重设中断位，避免污染线程池
+                Thread.interrupted();
+                slots.release();
+            }
+        }
+
+        private boolean awaitSubscription() {
+            try {
+                return subscribed.await(subscribeTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+
+        private void onSubscribed() {
+            subscribed.countDown();
+        }
+
+        private void abort() {
+            aborted = true;
+            subscribed.countDown();
+            var thread = worker;
+            if (thread != null && thread != Thread.currentThread()) {
+                thread.interrupt();
+            }
+        }
+
+        private boolean isAborted() {
+            return aborted;
+        }
+
+        private void writeZip() {
+            try (var zip = new ZipOutputStream(
+                new SinkOutputStream(sink, DefaultDataBufferFactory.sharedInstance, this::isAborted),
+                StandardCharsets.UTF_8)) {
+                var names = new HashSet<String>();
+                for (var item : items) {
+                    var entryName = FileNames.uniquePath(
+                        item.path() == null || item.path().isBlank() ? "file" : item.path(),
+                        names);
+                    names.add(entryName);
+                    var uri = absolute(item.uri());
+                    zip.putNextEntry(new ZipEntry(entryName));
+                    webClient.get().uri(uri).retrieve()
+                        .bodyToFlux(DataBuffer.class)
+                        .publishOn(Schedulers.boundedElastic(), 8)
+                        .map(ShareZipStreamService::readBytes)
+                        .doOnNext(bytes -> {
+                            try {
+                                zip.write(bytes);
+                            } catch (IOException e) {
+                                throw new UncheckedIOException(e);
+                            }
+                        })
+                        .blockLast(READ_TIMEOUT);
+                    zip.closeEntry();
+                }
+            } catch (Exception e) {
+                // 不打印完整 URL（预签名 URL 的 query 含凭证）
+                if (aborted) {
+                    log.debug("ZIP 打包已中止: {}", redact(e));
+                } else {
+                    log.warn("ZIP 流式打包失败: {}", redact(e));
+                }
+                sink.tryEmitError(e);
+                return;
+            }
+            sink.tryEmitComplete();
+        }
     }
 
     static String redact(Throwable e) {
@@ -149,12 +237,15 @@ public class ShareZipStreamService {
 
         private final DefaultDataBufferFactory factory;
 
+        private final BooleanSupplier aborted;
+
         private final ByteArrayOutputStream buffer = new ByteArrayOutputStream(CHUNK_SIZE);
 
         private SinkOutputStream(Sinks.Many<DataBuffer> sink,
-                                 DefaultDataBufferFactory factory) {
+                                 DefaultDataBufferFactory factory, BooleanSupplier aborted) {
             this.sink = sink;
             this.factory = factory;
+            this.aborted = aborted;
         }
 
         @Override
@@ -189,12 +280,20 @@ public class ShareZipStreamService {
             if (buffer.size() == 0) {
                 return;
             }
+            if (aborted.getAsBoolean()) {
+                buffer.reset();
+                throw new IllegalStateException("ZIP 打包已取消");
+            }
             var dataBuffer = factory.wrap(buffer.toByteArray());
             buffer.reset();
             var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
             Sinks.EmitResult result;
             while ((result = sink.tryEmitNext(dataBuffer))
                 == Sinks.EmitResult.FAIL_OVERFLOW) {
+                if (aborted.getAsBoolean()) {
+                    DataBufferUtils.release(dataBuffer);
+                    throw new IllegalStateException("ZIP 打包已取消");
+                }
                 if (System.nanoTime() > deadline) {
                     DataBufferUtils.release(dataBuffer);
                     log.warn("ZIP 输出阻塞超时，可能客户端已断开");
