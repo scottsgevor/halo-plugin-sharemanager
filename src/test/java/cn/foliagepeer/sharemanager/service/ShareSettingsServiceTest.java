@@ -151,6 +151,108 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void updateBasicSettingsWritesAllFieldsInSingleUpdate() throws Exception {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client,
+            "{\"sharePrefix\":\"share\",\"attachmentPolicyName\":\"old\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "share", "default-policy", false);
+
+        service.updateBasicSettings(Map.of(
+            "attachmentPolicyName", "default-policy",
+            "deleteShareAttachments", false)).block();
+
+        var captor = ArgumentCaptor.forClass(ConfigMap.class);
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertEquals("default-policy", saved.get("attachmentPolicyName").asString());
+        assertFalse(saved.get("deleteShareAttachments").asBoolean());
+        verify(fetcher, times(1)).fetch("basic",
+            ShareSettingsService.BasicSettings.class);
+    }
+
+    @Test
+    void updateBasicSettingsEmptyOrNullFieldsDoesNothing() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        var nullOnly = new HashMap<String, Object>();
+        nullOnly.put("deleteShareAttachments", null);
+
+        service.updateBasicSettings(Map.of()).block();
+        service.updateBasicSettings(nullOnly).block();
+        service.updateBasicSettings(null).block();
+
+        verify(client, never()).fetch(eq(Plugin.class), anyString());
+        verify(client, never()).update(any(ConfigMap.class));
+        verify(client, never()).create(any(ConfigMap.class));
+        verify(fetcher, never()).fetch(anyString(), any());
+    }
+
+    @Test
+    void updateBasicSettingsFiltersNullEntries() throws Exception {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "share", null, false);
+        var fields = new HashMap<String, Object>();
+        fields.put("deleteShareAttachments", false);
+        fields.put("attachmentPolicyName", null);
+
+        service.updateBasicSettings(fields).block();
+
+        var captor = ArgumentCaptor.forClass(ConfigMap.class);
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertFalse(saved.get("deleteShareAttachments").asBoolean());
+        assertFalse(saved.has("attachmentPolicyName"));
+    }
+
+    @Test
+    void updateBasicSettingsFailsWhenRefreshErrors() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.error(new RuntimeException("read failed")));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.updateBasicSettings(Map.of("deleteShareAttachments", false))
+                .block());
+
+        assertEquals(500, error.getStatusCode().value());
+        verify(client, times(1)).update(any(ConfigMap.class));
+    }
+
+    @Test
+    void updateBasicSettingsFailsWhenRefreshReturnsEmpty() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.empty());
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.updateBasicSettings(Map.of("deleteShareAttachments", false))
+                .block());
+
+        assertEquals(500, error.getStatusCode().value());
+        verify(client, times(1)).update(any(ConfigMap.class));
+    }
+
+    @Test
     void updateDeleteShareAttachmentsMergesBasicGroupAndKeepsOtherFields() throws Exception {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var client = mock(ReactiveExtensionClient.class);

@@ -16,6 +16,7 @@ import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -140,19 +141,31 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 return request.bodyToMono(ConfigUpdateRequest.class)
                     .switchIfEmpty(Mono.error(new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "请求体不能为空")))
-                    .flatMap(body -> {
-                        Mono<Void> policy = body.attachmentPolicyName() == null
-                            ? Mono.empty()
-                            : shareSettingsService.updateAttachmentPolicy(
-                                body.attachmentPolicyName());
-                        Mono<Void> deleteSetting = body.deleteShareAttachments() == null
-                            ? Mono.empty()
-                            : shareSettingsService.updateDeleteShareAttachments(
-                                body.deleteShareAttachments());
-                        return policy.then(deleteSetting);
-                    })
+                    .flatMap(this::validateThenWrite)
                     .then(ServerResponse.noContent().build());
             });
+    }
+
+    private Mono<Void> validateThenWrite(ConfigUpdateRequest body) {
+        var fields = new LinkedHashMap<String, Object>();
+        if (body.attachmentPolicyName() != null) {
+            fields.put("attachmentPolicyName", body.attachmentPolicyName().trim());
+        }
+        if (body.deleteShareAttachments() != null) {
+            fields.put("deleteShareAttachments", body.deleteShareAttachments());
+        }
+        if (fields.isEmpty()) {
+            return Mono.empty();
+        }
+        var policyName = body.attachmentPolicyName();
+        Mono<Void> validate = policyName == null || policyName.isBlank()
+            ? Mono.empty()
+            : client.fetch(Policy.class, policyName.trim())
+                .switchIfEmpty(Mono.error(new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "存储策略不存在: " + policyName.trim())))
+                .then();
+        return validate.then(Mono.defer(() ->
+            shareSettingsService.updateBasicSettings(fields)));
     }
 
     private Mono<ServerResponse> listShareLinks(ServerRequest request) {
