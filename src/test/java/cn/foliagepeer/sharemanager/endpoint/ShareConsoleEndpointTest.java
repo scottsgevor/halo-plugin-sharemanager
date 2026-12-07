@@ -30,7 +30,6 @@ import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.http.codec.multipart.FilePart;
 import org.springframework.http.codec.multipart.Part;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -75,8 +74,7 @@ class ShareConsoleEndpointTest {
     @Test
     void configForViewRoleHidesStoragePolicies() {
         var request = mock(ServerRequest.class);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "getConfig", request);
+        var response = endpoint.getConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-view");
 
@@ -87,8 +85,7 @@ class ShareConsoleEndpointTest {
     void configForManageRoleListsStoragePolicies() {
         when(client.listAll(eq(Policy.class), any(), any())).thenReturn(Flux.empty());
         var request = mock(ServerRequest.class);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "getConfig", request);
+        var response = endpoint.getConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
@@ -110,8 +107,7 @@ class ShareConsoleEndpointTest {
     @Test
     void updateConfigRejectsViewRole() {
         var request = mock(ServerRequest.class);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         var error = assertThrows(ResponseStatusException.class,
             () -> evaluate(response, "ROLE_sharemanager-role-view"));
@@ -127,8 +123,7 @@ class ShareConsoleEndpointTest {
             .thenReturn(Mono.just(policy("s3-policy")));
         when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
         var request = updateRequest("s3-policy", null);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
@@ -142,8 +137,7 @@ class ShareConsoleEndpointTest {
     void updateConfigWritesDeleteSetting() {
         when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
         var request = updateRequest(null, false);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
@@ -160,8 +154,7 @@ class ShareConsoleEndpointTest {
             .thenReturn(Mono.just(policy("default-policy")));
         when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
         var request = updateRequest("default-policy", false);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
@@ -175,8 +168,7 @@ class ShareConsoleEndpointTest {
     void updateConfigRejectsInvalidPolicyAtomically() {
         when(client.fetch(Policy.class, "missing")).thenReturn(Mono.empty());
         var request = updateRequest("missing", false);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         var error = assertThrows(ResponseStatusException.class,
             () -> evaluate(response, "ROLE_sharemanager-role-manage"));
@@ -188,8 +180,7 @@ class ShareConsoleEndpointTest {
     @Test
     void updateConfigIgnoresNullFields() {
         var request = updateRequest(null, null);
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "updateConfig", request);
+        var response = endpoint.updateConfig(request);
 
         evaluate(response, "ROLE_sharemanager-role-manage");
 
@@ -256,8 +247,7 @@ class ShareConsoleEndpointTest {
         when(shareLinkService.appendItems(eq("share01"), anyList()))
             .thenReturn(Mono.error(new RuntimeException("recorded-but-error")));
 
-        var response = (Mono<ServerResponse>) ReflectionTestUtils.invokeMethod(
-            endpoint, "uploadItems", request);
+        var response = endpoint.uploadItems(request);
 
         assertThrows(RuntimeException.class, response::block);
         // appendItems 内部负责精确清理；endpoint 不得再无条件删除已上传附件

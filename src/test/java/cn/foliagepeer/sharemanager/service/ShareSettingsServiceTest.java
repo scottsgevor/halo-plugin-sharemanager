@@ -151,6 +151,37 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void updateBasicSettingsCreatesConfigMapWhenMissing() throws Exception {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var client = mock(ReactiveExtensionClient.class);
+        var service = new ShareSettingsService(fetcher, client);
+        var plugin = new Plugin();
+        var pluginMetadata = new Metadata();
+        pluginMetadata.setName("sharemanager");
+        plugin.setMetadata(pluginMetadata);
+        plugin.setSpec(new Plugin.PluginSpec());
+        plugin.getSpec().setConfigMapName("plugin-sharemanager-config");
+        when(client.fetch(Plugin.class, "sharemanager")).thenReturn(Mono.just(plugin));
+        when(client.fetch(ConfigMap.class, "plugin-sharemanager-config"))
+            .thenReturn(Mono.empty());
+        when(client.create(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(client.update(any(ConfigMap.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        stubFetcher(fetcher, "share", null, false);
+
+        service.updateBasicSettings(Map.of("deleteShareAttachments", false)).block();
+
+        verify(client, times(1)).create(any(ConfigMap.class));
+        var captor = ArgumentCaptor.forClass(ConfigMap.class);
+        verify(client, times(1)).update(captor.capture());
+        var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
+        assertFalse(saved.get("deleteShareAttachments").asBoolean());
+        verify(fetcher, times(1)).fetch("basic",
+            ShareSettingsService.BasicSettings.class);
+    }
+
+    @Test
     void updateBasicSettingsWritesAllFieldsInSingleUpdate() throws Exception {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var client = mock(ReactiveExtensionClient.class);

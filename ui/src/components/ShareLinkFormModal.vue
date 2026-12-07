@@ -36,12 +36,17 @@ function defaultForm(): FormState {
   }
 }
 
-const props = defineProps<{
-  visible: boolean
-  shareName?: string | null
-  sharePrefix: string
-  deleteAttachments: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    visible: boolean
+    shareName?: string | null
+    sharePrefix: string
+    deleteAttachments?: boolean
+  }>(),
+  {
+    deleteAttachments: true,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'update:visible', value: boolean): void
