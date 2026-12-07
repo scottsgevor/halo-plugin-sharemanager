@@ -231,30 +231,32 @@ public class ShareSettingsService {
                         HttpStatus.INTERNAL_SERVER_ERROR, "插件设置存储未初始化"));
                 }
                 return client.fetch(ConfigMap.class, configMapName)
-                    .flatMap(configMap -> {
-                        var data = configMap.getData() == null
-                            ? new HashMap<String, String>()
-                            : new HashMap<>(configMap.getData());
-                        var basic = basicNode(data.get("basic"));
-                        fields.forEach((field, value) -> putBasicValue(basic, field, value));
-                        data.put("basic", toJson(basic));
-                        configMap.setData(data);
-                        return client.update(configMap);
-                    })
-                    .switchIfEmpty(Mono.defer(() -> {
-                        var configMap = new ConfigMap();
-                        var metadata = new Metadata();
-                        metadata.setName(configMapName);
-                        configMap.setMetadata(metadata);
-                        var basic = MAPPER.createObjectNode();
-                        fields.forEach((field, value) -> putBasicValue(basic, field, value));
-                        var data = new HashMap<String, String>();
-                        data.put("basic", toJson(basic));
-                        configMap.setData(data);
-                        return client.create(configMap);
-                    }));
+                    // ConfigMap 不存在时先创建空壳，后续统一走 update 路径
+                    .switchIfEmpty(Mono.defer(() -> createEmptyConfigMap(configMapName)))
+                    .flatMap(configMap -> updateBasicFields(configMap, fields));
             })
             .then();
+    }
+
+    private Mono<ConfigMap> createEmptyConfigMap(String configMapName) {
+        var configMap = new ConfigMap();
+        var metadata = new Metadata();
+        metadata.setName(configMapName);
+        configMap.setMetadata(metadata);
+        configMap.setData(new HashMap<>());
+        return client.create(configMap);
+    }
+
+    private Mono<ConfigMap> updateBasicFields(ConfigMap configMap,
+                                              Map<String, Object> fields) {
+        var data = configMap.getData() == null
+            ? new HashMap<String, String>()
+            : new HashMap<>(configMap.getData());
+        var basic = basicNode(data.get("basic"));
+        fields.forEach((field, value) -> putBasicValue(basic, field, value));
+        data.put("basic", toJson(basic));
+        configMap.setData(data);
+        return client.update(configMap);
     }
 
     private static void putBasicValue(ObjectNode basic, String field, Object value) {

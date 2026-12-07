@@ -82,7 +82,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             ShareManagerConstants.VERSION);
     }
 
-    private Mono<ServerResponse> getConfig(ServerRequest request) {
+    Mono<ServerResponse> getConfig(ServerRequest request) {
         // 存储策略属于内部基础设施信息，仅 manage 角色可见
         return PasswordAccessPolicy.mayManage()
             .flatMap(canManage -> configBody(canManage)
@@ -131,7 +131,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
      * 插件管理角色（json-config 端点仅 role-template-manage-plugins 可写）。
      * 字段为 null 表示不修改。
      */
-    private Mono<ServerResponse> updateConfig(ServerRequest request) {
+    Mono<ServerResponse> updateConfig(ServerRequest request) {
         return PasswordAccessPolicy.mayManage()
             .flatMap(canManage -> {
                 if (!canManage) {
@@ -256,7 +256,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             .then(ServerResponse.noContent().build());
     }
 
-    private Mono<ServerResponse> uploadItems(ServerRequest request) {
+    Mono<ServerResponse> uploadItems(ServerRequest request) {
         var name = request.pathVariable("name");
         return shareLinkService.findByName(name)
             .flatMap(link -> request.multipartData()
