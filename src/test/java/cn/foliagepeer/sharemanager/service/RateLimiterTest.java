@@ -13,29 +13,39 @@ import org.junit.jupiter.api.Test;
 class RateLimiterTest {
 
     @Test
-    void sixthAttemptRejectedWithinWindow() {
+    void isBlockedDoesNotCreateKey() {
+        var limiter = new RateLimiter();
+
+        assertFalse(limiter.isBlocked("ip|1.2.3.4|slug", 5, Duration.ofMinutes(1)));
+
+        assertTrue(windows(limiter).isEmpty());
+    }
+
+    @Test
+    void failuresBlockAtLimit() {
         var limiter = new RateLimiter();
         for (int i = 0; i < 5; i++) {
-            assertTrue(limiter.tryAcquire("1.2.3.4|slug", 5, Duration.ofMinutes(1)));
+            limiter.recordFailure("ip|1.2.3.4|slug");
         }
-        assertFalse(limiter.tryAcquire("1.2.3.4|slug", 5, Duration.ofMinutes(1)));
-        assertTrue(limiter.tryAcquire("5.6.7.8|slug", 5, Duration.ofMinutes(1)));
+
+        assertTrue(limiter.isBlocked("ip|1.2.3.4|slug", 5, Duration.ofMinutes(1)));
+        assertFalse(limiter.isBlocked("ip|5.6.7.8|slug", 5, Duration.ofMinutes(1)));
     }
 
     @Test
     void windowSlidesAfterExpiry() throws Exception {
         var limiter = new RateLimiter();
-        assertTrue(limiter.tryAcquire("key", 1, Duration.ofMillis(50)));
-        assertFalse(limiter.tryAcquire("key", 1, Duration.ofMillis(50)));
+        limiter.recordFailure("key");
+        assertTrue(limiter.isBlocked("key", 1, Duration.ofMillis(50)));
         Thread.sleep(80);
-        assertTrue(limiter.tryAcquire("key", 1, Duration.ofMillis(50)));
+        assertFalse(limiter.isBlocked("key", 1, Duration.ofMillis(50)));
     }
 
     @Test
-    void keySpaceBoundedByLruEviction() throws Exception {
+    void keySpaceBoundedByLruEviction() {
         var limiter = new RateLimiter();
         for (int i = 0; i < 10_050; i++) {
-            assertTrue(limiter.tryAcquire("key-" + i, 5, Duration.ofMinutes(1)));
+            limiter.recordFailure("key-" + i);
         }
         assertEquals(10_000, windows(limiter).size());
     }
@@ -43,8 +53,8 @@ class RateLimiterTest {
     @Test
     void cleanupRemovesStaleKeysOnly() throws Exception {
         var limiter = new RateLimiter();
-        assertTrue(limiter.tryAcquire("stale", 5, Duration.ofMinutes(1)));
-        assertTrue(limiter.tryAcquire("fresh", 5, Duration.ofMinutes(1)));
+        limiter.recordFailure("stale");
+        limiter.recordFailure("fresh");
         var windows = windows(limiter);
         var stale = windows.get("stale");
         stale.clear();

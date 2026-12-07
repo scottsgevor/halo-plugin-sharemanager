@@ -11,7 +11,7 @@ import reactor.core.Disposable;
 import reactor.core.scheduler.Schedulers;
 
 /**
- * 有界内存滑动窗口限速器，带定期清理。
+ * 有界内存失败窗口：只记录失败时间戳，检查不创建键。
  */
 @Component
 public class RateLimiter {
@@ -28,19 +28,25 @@ public class RateLimiter {
 
     private volatile Disposable cleanupTask;
 
-    public boolean tryAcquire(String key, int limit, Duration window) {
-        long now = System.currentTimeMillis();
-        long threshold = now - window.toMillis();
+    /** 只读检查：键不存在时不创建，避免随机输入污染键空间。 */
+    public boolean isBlocked(String key, int limit, Duration window) {
+        long threshold = System.currentTimeMillis() - window.toMillis();
         synchronized (windows) {
-            var timestamps = windows.computeIfAbsent(key, k -> new ArrayDeque<>());
+            var timestamps = windows.get(key);
+            if (timestamps == null) {
+                return false;
+            }
             while (!timestamps.isEmpty() && timestamps.peekFirst() < threshold) {
                 timestamps.pollFirst();
             }
-            if (timestamps.size() >= limit) {
-                return false;
-            }
-            timestamps.addLast(now);
-            return true;
+            return timestamps.size() >= limit;
+        }
+    }
+
+    public void recordFailure(String key) {
+        long now = System.currentTimeMillis();
+        synchronized (windows) {
+            windows.computeIfAbsent(key, k -> new ArrayDeque<>()).addLast(now);
         }
     }
 

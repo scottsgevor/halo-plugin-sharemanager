@@ -1,9 +1,12 @@
 package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
+import cn.foliagepeer.sharemanager.util.ClientIpResolver;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -63,6 +66,9 @@ public class ShareSettingsService {
     private final AtomicReference<Boolean> deleteShareAttachments =
         new AtomicReference<>(true);
 
+    private final AtomicReference<List<ClientIpResolver.Cidr>> trustedProxies =
+        new AtomicReference<>(List.of());
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -70,8 +76,10 @@ public class ShareSettingsService {
     }
 
     public record BasicSettings(String sharePrefix, String attachmentPolicyName,
-                                Boolean deleteShareAttachments) {
+                                Boolean deleteShareAttachments, String trustedProxyCidrs) {
     }
+
+    private static final int MAX_TRUSTED_PROXIES = 16;
 
     public void init() {
         refresh().subscribe();
@@ -121,6 +129,32 @@ public class ShareSettingsService {
         deleteShareAttachments.set(settings == null
             || settings.deleteShareAttachments() == null
             || settings.deleteShareAttachments());
+        trustedProxies.set(parseTrustedProxies(
+            settings == null ? null : settings.trustedProxyCidrs()));
+    }
+
+    private static List<ClientIpResolver.Cidr> parseTrustedProxies(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return List.of();
+        }
+        var parsed = new ArrayList<ClientIpResolver.Cidr>();
+        var invalid = new ArrayList<String>();
+        for (var part : raw.split(",")) {
+            var value = part.trim();
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (parsed.size() >= MAX_TRUSTED_PROXIES) {
+                invalid.add(value);
+                continue;
+            }
+            ClientIpResolver.parseCidr(value)
+                .ifPresentOrElse(parsed::add, () -> invalid.add(value));
+        }
+        if (!invalid.isEmpty()) {
+            log.warn("忽略非法可信代理网段: {}", invalid);
+        }
+        return List.copyOf(parsed);
     }
 
     @EventListener
@@ -142,6 +176,10 @@ public class ShareSettingsService {
 
     public boolean shouldDeleteShareAttachments() {
         return Boolean.TRUE.equals(deleteShareAttachments.get());
+    }
+
+    public List<ClientIpResolver.Cidr> trustedProxies() {
+        return trustedProxies.get();
     }
 
     /**
