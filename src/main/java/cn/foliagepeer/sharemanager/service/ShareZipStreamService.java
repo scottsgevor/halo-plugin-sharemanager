@@ -1,6 +1,7 @@
 package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.util.FileNames;
+import jakarta.annotation.PreDestroy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -12,6 +13,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -28,6 +31,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
 import reactor.core.publisher.Sinks;
+import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
 /**
@@ -49,6 +53,21 @@ public class ShareZipStreamService {
 
     /** 等待响应订阅的最长时间；超时后写线程自行退出并释放槽位。 */
     Duration subscribeTimeout = Duration.ofSeconds(10);
+
+    /**
+     * 专用平台线程池：ZIP 写入会在持有 ZipOutputStream 监视器时阻塞等待下游，
+     * Halo 开启了虚拟线程，监视器内阻塞会钉住 Loom carrier 并拖垮全部请求；
+     * 每个会话需要「拉取线程 + publishOn 写线程」两个平台线程。
+     */
+    private final ExecutorService zipWriteExecutor = Executors.newFixedThreadPool(
+        MAX_CONCURRENT_ZIPS * 2, runnable -> {
+            var thread = new Thread(runnable, "sharemanager-zip-writer");
+            thread.setDaemon(true);
+            return thread;
+        });
+
+    private final Scheduler zipWriteScheduler =
+        Schedulers.fromExecutorService(zipWriteExecutor);
 
     private final Semaphore slots = new Semaphore(MAX_CONCURRENT_ZIPS);
 
@@ -115,7 +134,7 @@ public class ShareZipStreamService {
         }
 
         private void start() {
-            Schedulers.boundedElastic().schedule(this::run);
+            zipWriteScheduler.schedule(this::run);
         }
 
         private void run() {
@@ -172,7 +191,7 @@ public class ShareZipStreamService {
                     zip.putNextEntry(new ZipEntry(entryName));
                     webClient.get().uri(uri).retrieve()
                         .bodyToFlux(DataBuffer.class)
-                        .publishOn(Schedulers.boundedElastic(), 8)
+                        .publishOn(zipWriteScheduler, 8)
                         .map(ShareZipStreamService::readBytes)
                         .doOnNext(bytes -> {
                             try {
@@ -196,6 +215,12 @@ public class ShareZipStreamService {
             }
             sink.tryEmitComplete();
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        zipWriteScheduler.dispose();
+        zipWriteExecutor.shutdownNow();
     }
 
     static String redact(Throwable e) {
