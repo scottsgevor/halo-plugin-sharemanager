@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -65,7 +66,8 @@ class AttachmentUploadServiceTest {
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("default-policy"));
         var attachment = attachment("att-1", "default-policy");
         when(attachmentService.upload(eq("default-policy"), eq("share-share001"),
-            eq("a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
+            argThat(name -> name.matches("[a-z2-9]{16}-a\\.txt")), anyFlux(),
+            eq(MediaType.TEXT_PLAIN)))
             .thenReturn(Mono.just(attachment));
         when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
         when(client.update(any(Attachment.class)))
@@ -86,6 +88,30 @@ class AttachmentUploadServiceTest {
         assertEquals("分享：标题", created.getSpec().getDisplayName());
         assertEquals("share001", attachment.getMetadata().getLabels()
             .get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT));
+        // 存储文件名带随机前缀，附件库里的显示名恢复为原文件名
+        assertEquals("a.txt", attachment.getSpec().getDisplayName());
+    }
+
+    @Test
+    void storageFileNameIsUnguessable() {
+        var first = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
+        var second = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
+        assertTrue(first.matches("[a-z2-9]{16}-期末试卷\\.pdf"), first);
+        assertFalse(first.equals(second));
+        assertTrue(AttachmentUploadService.storageFileNameOf("dir/")
+            .matches("[a-z2-9]{16}-file"));
+    }
+
+    @Test
+    void storageFileNameFitsHaloLengthLimit() {
+        var longName = "长".repeat(84) + ".docx";
+        var stored = AttachmentUploadService.storageFileNameOf(longName);
+        assertTrue(stored.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 255,
+            stored);
+        assertTrue(stored.matches("[a-z2-9]{16}\\.docx"), stored);
+        var weirdExt = AttachmentUploadService.storageFileNameOf(
+            "a." + "x".repeat(300));
+        assertTrue(weirdExt.matches("[a-z2-9]{16}"), weirdExt);
     }
 
     @Test
@@ -94,8 +120,8 @@ class AttachmentUploadServiceTest {
             .thenReturn(Mono.just(group("share-share001")));
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
         var attachment = attachment("att-2", "p");
-        when(attachmentService.upload(eq("p"), eq("share-share001"), eq("a"),
-            anyFlux(), any()))
+        when(attachmentService.upload(eq("p"), eq("share-share001"),
+            argThat(name -> name.matches("[a-z2-9]{16}-a")), anyFlux(), any()))
             .thenReturn(Mono.just(attachment));
         when(client.fetch(Attachment.class, "att-2")).thenReturn(Mono.just(attachment));
         when(client.update(any(Attachment.class)))
