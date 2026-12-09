@@ -30,6 +30,10 @@
 
 - `require_extra_approval_for_unattributed_changes: true`：若提交作者邮箱未关联到 GitHub 账号，PR 会被要求额外批准；单人仓库无人可批 → 死锁。推送前确认 `git config user.email` 是账号已验证邮箱（当前 `scottsgevor@users.noreply.github.com` 符合）。
 
+## 文档
+
+- README 只描述当前功能与行为，不写更新日志、历史沿革或设计权衡；变更记录由 PR 与提交信息承担。
+
 ## 构建与发布
 
 - 本项目**不在部署机本地编译**；构建与单元测试统一由 GitHub Actions（`./gradlew build` + UI vitest 步骤）完成，产物通过 CI Artifact 获取。
