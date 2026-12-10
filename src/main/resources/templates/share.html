@@ -563,6 +563,7 @@
   async function downloadZip() {
     var url = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/download', token);
     zipFallback = false;
+    var zipFailed = false;
     setFilesMessage('');
     zipBtn.disabled = true;
     zipProgress.hidden = false;
@@ -580,6 +581,9 @@
       var total = Number(resp.headers.get('Content-Length') || 0);
       if (!resp.body || !total || total > ZIP_PROGRESS_LIMIT) {
         zipFallback = true;
+        // 回退下载不会卸载页面，必须主动隐藏进度条，避免残留空灰条
+        zipProgress.hidden = true;
+        zipBar.style.width = '0%';
         zipBtn.textContent = '正在打包，请稍候…';
         window.location.href = url;
         setTimeout(function () {
@@ -611,15 +615,21 @@
       document.body.removeChild(link);
       setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 5000);
     } catch (e) {
+      zipFailed = true;
       setFilesMessage((e && e.message) || '下载失败，请稍后重试', true);
     } finally {
       if (!zipFallback) {
         zipBtn.disabled = false;
         zipBtn.textContent = '打包下载全部';
-        setTimeout(function () {
+        if (zipFailed) {
           zipProgress.hidden = true;
           zipBar.style.width = '0%';
-        }, 600);
+        } else {
+          setTimeout(function () {
+            zipProgress.hidden = true;
+            zipBar.style.width = '0%';
+          }, 600);
+        }
       }
     }
   }
