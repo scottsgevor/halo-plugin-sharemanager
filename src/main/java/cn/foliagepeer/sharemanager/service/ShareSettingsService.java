@@ -69,6 +69,9 @@ public class ShareSettingsService {
     private final AtomicReference<List<ClientIpResolver.Cidr>> trustedProxies =
         new AtomicReference<>(List.of());
 
+    private final AtomicReference<Boolean> protectImportedAttachments =
+        new AtomicReference<>(false);
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -76,7 +79,8 @@ public class ShareSettingsService {
     }
 
     public record BasicSettings(String sharePrefix, String attachmentPolicyName,
-                                Boolean deleteShareAttachments, String trustedProxyCidrs) {
+                                Boolean deleteShareAttachments, String trustedProxyCidrs,
+                                Boolean protectImportedAttachments) {
     }
 
     private static final int MAX_TRUSTED_PROXIES = 16;
@@ -131,6 +135,8 @@ public class ShareSettingsService {
             || settings.deleteShareAttachments());
         trustedProxies.set(parseTrustedProxies(
             settings == null ? null : settings.trustedProxyCidrs()));
+        protectImportedAttachments.set(settings != null
+            && Boolean.TRUE.equals(settings.protectImportedAttachments()));
     }
 
     private static List<ClientIpResolver.Cidr> parseTrustedProxies(String raw) {
@@ -162,6 +168,24 @@ public class ShareSettingsService {
         refresh().subscribe();
     }
 
+    /**
+     * 直接按插件 ConfigMap 内容刷新内存缓存（不经过 settingFetcher 缓存）。
+     * 供 ConfigMap 变更监听调用，保证后台保存设置后无需访问分享页即可即时生效。
+     */
+    public void applyConfigMap(ConfigMap configMap) {
+        BasicSettings settings = null;
+        var data = configMap == null ? null : configMap.getData();
+        var basic = data == null ? null : data.get("basic");
+        if (StringUtils.hasText(basic)) {
+            try {
+                settings = MAPPER.readValue(basic, BasicSettings.class);
+            } catch (JacksonException e) {
+                log.warn("解析插件设置 basic 组失败，沿用当前值", e);
+            }
+        }
+        applySettings(settings);
+    }
+
     public PrefixState current() {
         return state.get();
     }
@@ -180,6 +204,10 @@ public class ShareSettingsService {
 
     public List<ClientIpResolver.Cidr> trustedProxies() {
         return trustedProxies.get();
+    }
+
+    public boolean shouldProtectImportedAttachments() {
+        return Boolean.TRUE.equals(protectImportedAttachments.get());
     }
 
     /**

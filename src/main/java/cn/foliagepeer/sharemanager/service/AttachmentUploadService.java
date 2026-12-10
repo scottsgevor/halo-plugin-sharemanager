@@ -53,6 +53,8 @@ public class AttachmentUploadService {
 
     private final ShareSettingsService shareSettingsService;
 
+    private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
     public Mono<Attachment> upload(String shareName, String shareTitle, String displayPath,
                                    Flux<DataBuffer> content, MediaType mediaType) {
         return ensureGroup(shareName, shareTitle)
@@ -61,6 +63,8 @@ public class AttachmentUploadService {
                     storageFileNameOf(displayPath), content, mediaType))
                 .flatMap(attachment -> tagAttachment(attachment, shareName,
                     fileNameOf(displayPath))
+                    .doOnNext(att -> protectedAttachmentRegistry.protect(att,
+                        ShareLink.SourceType.UPLOADED, shareName))
                     .onErrorResume(e -> deleteAttachment(
                         attachment.getMetadata().getName()).then(Mono.error(e)))));
     }
@@ -231,6 +235,8 @@ public class AttachmentUploadService {
         var failed = new AtomicInteger();
         return attachmentsOfShare(shareName)
             .concatMap(attachment -> releaseFromGroup(attachment)
+                .doOnNext(released -> protectedAttachmentRegistry.unprotectAll(
+                    released.getMetadata().getName()))
                 .doOnError(e -> failed.incrementAndGet())
                 .onErrorResume(e -> {
                     log.warn("保留附件失败: {}", attachment.getMetadata().getName(), e);
@@ -258,6 +264,8 @@ public class AttachmentUploadService {
         }
         return client.fetch(Attachment.class, attachmentName)
             .flatMap(this::releaseFromGroup)
+            .doOnNext(released -> protectedAttachmentRegistry.unprotectAll(
+                released.getMetadata().getName()))
             .onErrorResume(e -> {
                 log.warn("保留附件失败: {}", attachmentName, e);
                 return Mono.empty();
@@ -334,7 +342,13 @@ public class AttachmentUploadService {
                 return Mono.just(true);
             })
             .flatMap(exists -> exists ? Mono.just(false)
-                : deleteAttachment(attachment.getMetadata().getName()));
+                : deleteAttachment(attachment.getMetadata().getName())
+                    .doOnNext(deleted -> {
+                        if (Boolean.TRUE.equals(deleted)) {
+                            protectedAttachmentRegistry.unprotect(
+                                attachment.getMetadata().getName(), shareName);
+                        }
+                    }));
     }
 
     private Flux<Attachment> attachmentsOfShare(String shareName) {

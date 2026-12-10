@@ -1,0 +1,54 @@
+package cn.foliagepeer.sharemanager.service;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import run.halo.app.extension.ConfigMap;
+import run.halo.app.extension.Extension;
+import run.halo.app.extension.Metadata;
+
+class PluginConfigChangeWatcherTest {
+
+    @Test
+    void appliesOnlyOwnConfigMapAndStopsAfterDispose() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+        var other = configMap("other-config", "{}");
+        var mine = configMap("sharemanager-config", "{\"sharePrefix\":\"share\"}");
+
+        watcher.onUpdate(other, other);
+        verify(settings, never()).applyConfigMap(any());
+
+        watcher.onUpdate(mine, mine);
+        verify(settings).applyConfigMap(mine);
+
+        watcher.dispose();
+        watcher.onUpdate(mine, mine);
+        verify(settings, times(1)).applyConfigMap(any());
+    }
+
+    @Test
+    void ignoresNonConfigMapExtensions() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+
+        watcher.onUpdate(mock(Extension.class), mock(Extension.class));
+
+        verify(settings, never()).applyConfigMap(any());
+    }
+
+    private static ConfigMap configMap(String name, String basic) {
+        var configMap = new ConfigMap();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        configMap.setMetadata(metadata);
+        configMap.setData(new HashMap<>(Map.of("basic", basic)));
+        return configMap;
+    }
+}

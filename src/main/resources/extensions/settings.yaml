@@ -23,6 +23,11 @@ spec:
           label: 删除分享时同时删除上传的附件
           value: true
           help: "关闭后，删除分享或移除条目时保留已上传的附件（附件变为未分组，可在附件库中管理）。从附件库导入的引用始终不受影响。"
+        - $formkit: checkbox
+          name: protectImportedAttachments
+          label: 同时保护从附件库导入的直链
+          value: false
+          help: "开启后，从附件库导入到分享的本地附件同样禁止直链访问（默认关闭，避免影响公开文章中的插图）。仅对 local 存储策略生效。"
         - $formkit: text
           name: trustedProxyCidrs
           label: 可信代理网段

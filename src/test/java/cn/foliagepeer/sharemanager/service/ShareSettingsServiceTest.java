@@ -152,10 +152,19 @@ class ShareSettingsServiceTest {
                                     String attachmentPolicyName,
                                     Boolean deleteShareAttachments,
                                     String trustedProxyCidrs) {
+        stubFetcher(fetcher, sharePrefix, attachmentPolicyName, deleteShareAttachments,
+            trustedProxyCidrs, null);
+    }
+
+    private static void stubFetcher(ReactiveSettingFetcher fetcher, String sharePrefix,
+                                    String attachmentPolicyName,
+                                    Boolean deleteShareAttachments,
+                                    String trustedProxyCidrs,
+                                    Boolean protectImportedAttachments) {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
                 sharePrefix, attachmentPolicyName, deleteShareAttachments,
-                trustedProxyCidrs)));
+                trustedProxyCidrs, protectImportedAttachments)));
     }
 
     @Test
@@ -341,7 +350,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null, null)));
+                "share", null, null, null, null)));
 
         service.refresh().block();
 
@@ -355,11 +364,48 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, false, null)));
+                "share", null, false, null, null)));
 
         service.refresh().block();
 
         assertFalse(service.shouldDeleteShareAttachments());
+    }
+
+    @Test
+    void applyConfigMapUpdatesProtectionImmediatelyWithoutFetcher() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        assertFalse(service.shouldProtectImportedAttachments());
+
+        var configMap = new ConfigMap();
+        var metadata = new Metadata();
+        metadata.setName("sharemanager-config");
+        configMap.setMetadata(metadata);
+        configMap.setData(new HashMap<>(Map.of("basic",
+            "{\"sharePrefix\":\"share\",\"protectImportedAttachments\":true}")));
+
+        service.applyConfigMap(configMap);
+
+        assertTrue(service.shouldProtectImportedAttachments());
+        verify(fetcher, never()).fetch(anyString(), any());
+    }
+
+    @Test
+    void protectImportedAttachmentsDefaultsToFalseAndReadsSetting() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        stubFetcher(fetcher, "share", null, null, null, null);
+
+        service.refresh().block();
+
+        assertFalse(service.shouldProtectImportedAttachments());
+
+        stubFetcher(fetcher, "share", null, null, null, true);
+        service.refresh().block();
+
+        assertTrue(service.shouldProtectImportedAttachments());
     }
 
     @Test

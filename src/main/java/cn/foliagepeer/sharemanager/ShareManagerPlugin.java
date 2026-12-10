@@ -4,6 +4,9 @@ import cn.foliagepeer.sharemanager.model.FileStat;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.model.ShareStat;
 import cn.foliagepeer.sharemanager.service.AttachmentUploadService;
+import cn.foliagepeer.sharemanager.service.PluginConfigChangeWatcher;
+import cn.foliagepeer.sharemanager.service.ProtectedAttachmentIndexer;
+import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
@@ -11,8 +14,11 @@ import cn.foliagepeer.sharemanager.service.ShareZipService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import reactor.core.Disposable;
 import reactor.core.scheduler.Schedulers;
+import run.halo.app.core.extension.Plugin;
+import run.halo.app.extension.ReactiveExtensionClient;
 import run.halo.app.extension.Scheme;
 import run.halo.app.extension.SchemeManager;
 import run.halo.app.extension.index.IndexSpecs;
@@ -32,7 +38,21 @@ public class ShareManagerPlugin extends BasePlugin {
 
     private final AttachmentUploadService attachmentUploadService;
 
+    private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
+    private final ProtectedAttachmentIndexer protectedAttachmentIndexer;
+
+    private final ReactiveExtensionClient client;
+
+    private PluginConfigChangeWatcher configWatcher;
+
     private Disposable orphanCleanupTask;
+
+    private Disposable indexInitialTask;
+
+    private Disposable indexRetryTask;
+
+    private Disposable indexRebuildTask;
 
     public ShareManagerPlugin(PluginContext pluginContext,
         SchemeManager schemeManager,
@@ -40,7 +60,10 @@ public class ShareManagerPlugin extends BasePlugin {
         RateLimiter rateLimiter,
         ShareLinkService shareLinkService,
         ShareZipService shareZipService,
-        AttachmentUploadService attachmentUploadService) {
+        AttachmentUploadService attachmentUploadService,
+        ProtectedAttachmentRegistry protectedAttachmentRegistry,
+        ProtectedAttachmentIndexer protectedAttachmentIndexer,
+        ReactiveExtensionClient client) {
         super(pluginContext);
         this.schemeManager = schemeManager;
         this.shareSettingsService = shareSettingsService;
@@ -48,6 +71,9 @@ public class ShareManagerPlugin extends BasePlugin {
         this.shareLinkService = shareLinkService;
         this.shareZipService = shareZipService;
         this.attachmentUploadService = attachmentUploadService;
+        this.protectedAttachmentRegistry = protectedAttachmentRegistry;
+        this.protectedAttachmentIndexer = protectedAttachmentIndexer;
+        this.client = client;
     }
 
     @Override
@@ -61,6 +87,7 @@ public class ShareManagerPlugin extends BasePlugin {
         schemeManager.register(ShareStat.class);
         schemeManager.register(FileStat.class);
         shareSettingsService.init();
+        registerConfigWatcher();
         rateLimiter.startCleanup();
         shareZipService.startCleanup();
         // 孤儿附件扫描：启动 1 小时后首次执行，此后每 24 小时一次
@@ -72,6 +99,17 @@ public class ShareManagerPlugin extends BasePlugin {
         Schedulers.parallel().schedule(() -> shareLinkService.migrateLegacyFingerprints()
                 .subscribe(result -> { }, e -> log.warn("提取码指纹后台迁移失败", e)),
             30, TimeUnit.SECONDS);
+        // 直链保护索引：立即重建，30 秒后兜底重试一次，此后每 24 小时重建
+        indexInitialTask = protectedAttachmentIndexer.rebuild()
+            .subscribe(count -> { }, e -> log.warn("初始化直链保护索引失败", e));
+        indexRetryTask = Schedulers.parallel().schedule(
+            () -> protectedAttachmentIndexer.rebuild()
+                .subscribe(count -> { }, e -> log.warn("重试直链保护索引失败", e)),
+            30, TimeUnit.SECONDS);
+        indexRebuildTask = Schedulers.boundedElastic().schedulePeriodically(
+            () -> protectedAttachmentIndexer.rebuild()
+                .subscribe(count -> { }, e -> log.warn("重建直链保护索引失败", e)),
+            1, 24, TimeUnit.HOURS);
     }
 
     @Override
@@ -83,8 +121,39 @@ public class ShareManagerPlugin extends BasePlugin {
             orphanTask.dispose();
             orphanCleanupTask = null;
         }
+        var watcher = configWatcher;
+        if (watcher != null) {
+            watcher.dispose();
+            configWatcher = null;
+        }
+        disposeTask(indexInitialTask);
+        indexInitialTask = null;
+        disposeTask(indexRetryTask);
+        indexRetryTask = null;
+        disposeTask(indexRebuildTask);
+        indexRebuildTask = null;
+        protectedAttachmentRegistry.clear();
         schemeManager.unregister(Scheme.buildFromType(ShareLink.class));
         schemeManager.unregister(Scheme.buildFromType(ShareStat.class));
         schemeManager.unregister(Scheme.buildFromType(FileStat.class));
+    }
+
+    private void registerConfigWatcher() {
+        client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
+            .map(plugin -> plugin.getSpec() == null ? null
+                : plugin.getSpec().getConfigMapName())
+            .filter(StringUtils::hasText)
+            .subscribe(configMapName -> {
+                configWatcher = new PluginConfigChangeWatcher(
+                    shareSettingsService, configMapName);
+                client.watch(configWatcher);
+                log.info("已监听插件配置变更: {}", configMapName);
+            }, e -> log.warn("注册插件配置监听失败", e));
+    }
+
+    private static void disposeTask(Disposable task) {
+        if (task != null) {
+            task.dispose();
+        }
     }
 }

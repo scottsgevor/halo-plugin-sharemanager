@@ -45,6 +45,8 @@ class ShareLinkServiceTest {
 
     private ShareStatsService statsService;
 
+    private ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
     private ShareLinkService service;
 
     @BeforeEach
@@ -53,8 +55,9 @@ class ShareLinkServiceTest {
         tokenService = new ShareTokenService(() -> tempDir);
         attachmentUploadService = mock(AttachmentUploadService.class);
         statsService = mock(ShareStatsService.class);
+        protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
         service = new ShareLinkService(client, tokenService,
-            statsService, attachmentUploadService);
+            statsService, attachmentUploadService, protectedAttachmentRegistry);
     }
 
     @Test
