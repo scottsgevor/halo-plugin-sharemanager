@@ -4,7 +4,9 @@
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="robots" content="noindex, nofollow"/>
-  <title th:text="${error} ? '分享不可用' : ${shareTitle} + ' - 文件分享'">文件分享</title>
+  <link rel="icon" th:if="${siteFavicon != null}" th:href="${siteFavicon}"/>
+  <link rel="icon" th:if="${siteFavicon == null and siteLogo != null}" th:href="${siteLogo}"/>
+  <title th:text="${pageTitle}">文件分享</title>
   <style>
     :root {
       --bg: #f4f6fb;
@@ -25,7 +27,9 @@
       background: linear-gradient(160deg, #eef4ff 0%, var(--bg) 45%, #f7f9fc 100%);
       color: var(--text);
       display: flex;
-      justify-content: center;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
       padding: 48px 16px;
     }
     .wrap { width: 100%; max-width: 720px; }
@@ -39,7 +43,18 @@
     h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.35; word-break: break-word; }
     .desc { margin: 0 0 8px; color: var(--muted); font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
     header { border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 20px; }
-    header .sub { color: var(--muted); font-size: 13px; }
+    .brand { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .brand-logo {
+      height: 28px; width: auto; max-width: 160px; object-fit: contain;
+      flex: 0 0 auto; border-radius: 4px;
+    }
+    .brand-name {
+      font-size: 14px; font-weight: 600; color: var(--text); text-decoration: none;
+      max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .brand-name:hover { color: var(--primary); }
+    .brand-sep { color: var(--muted); }
+    .brand-tag { font-size: 12px; color: var(--muted); }
     .unlock { display: flex; flex-direction: column; gap: 12px; max-width: 360px; }
     .unlock .hint { margin: 0; color: var(--muted); font-size: 14px; }
     input[type="text"] {
@@ -132,6 +147,12 @@
       font-size: 28px; font-weight: 700;
     }
     .error p { color: var(--muted); font-size: 14px; margin: 8px 0 20px; }
+    .site-footer {
+      margin-top: 20px; padding: 0 8px;
+      text-align: center; font-size: 12px; color: var(--muted);
+    }
+    .site-footer a { color: var(--muted); text-decoration: none; }
+    .site-footer a:hover { color: var(--primary); text-decoration: underline; }
     body.locked #files-view { display: none; }
     body.unlocked #unlock-form { display: none; }
     @media (max-width: 480px) {
@@ -148,15 +169,22 @@
     <div class="icon">!</div>
     <h1 th:text="${status == 410} ? '分享已过期' : (${status == 404} ? '分享不存在' : '分享不可用')">分享不可用</h1>
     <p th:text="${message}">该分享链接已失效</p>
-    <a class="btn" href="/">返回首页</a>
+    <a class="btn" href="/" th:text="${siteTitle != null and siteTitle.length() le 12
+         ? '返回 ' + siteTitle : '返回首页'}">返回首页</a>
   </section>
 
   <section class="card" th:unless="${error}">
     <header>
+      <div class="brand" th:if="${siteTitle != null}">
+        <img class="brand-logo" th:if="${siteLogo != null}" th:src="${siteLogo}"
+             th:alt="${siteTitle}" data-site-logo="true"/>
+        <a class="brand-name" href="/" th:text="${siteTitle}">站点名</a>
+        <span class="brand-sep" aria-hidden="true">·</span>
+        <span class="brand-tag">文件分享</span>
+      </div>
       <h1 th:text="${shareTitle}">分享标题</h1>
       <p class="desc" th:if="${shareDescription != null and !shareDescription.isEmpty()}"
          th:text="${shareDescription}"></p>
-      <div class="sub">文件分享</div>
     </header>
 
     <form id="unlock-form" class="unlock">
@@ -187,6 +215,9 @@
     </div>
   </section>
 </main>
+<footer class="site-footer" th:if="${siteTitle != null}">
+  <span>由 <a href="/" th:text="${siteTitle}">站点名</a> 提供</span>
+</footer>
 <script>
 (function () {
   'use strict';
@@ -200,6 +231,16 @@
   var passwordKey = 'sharemanager-password-' + slug;
   var token = body.getAttribute('data-token') || '';
   var initialPassword = body.getAttribute('data-password') || '';
+
+  // 站点 Logo 加载失败时移除，避免破图占位（须在提前 return 之前绑定）。
+  // <img> 位于脚本之前，绑定监听前可能已结束加载，先检查完成态。
+  document.querySelectorAll('[data-site-logo]').forEach(function (img) {
+    if (img.complete && img.naturalWidth === 0) {
+      img.remove();
+      return;
+    }
+    img.addEventListener('error', function () { img.remove(); });
+  });
 
   // 解锁态渲染时服务端已附带提取码：存入 sessionStorage，供刷新/复制使用
   if (initialPassword) {

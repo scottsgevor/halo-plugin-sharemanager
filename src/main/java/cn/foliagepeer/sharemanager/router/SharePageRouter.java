@@ -4,11 +4,13 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import java.util.HashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.server.HandlerFunction;
@@ -37,6 +39,8 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
     private final ShareStatsService shareStatsService;
 
     private final TemplateNameResolver templateNameResolver;
+
+    private final SiteBrandingResolver brandingResolver;
 
     @Override
     public Mono<HandlerFunction<ServerResponse>> route(ServerRequest request) {
@@ -89,14 +93,10 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
                 // 仅解锁态嵌入提取码明文，供分享页「复制分享链接」带出完整信息
                 model.put("password", unlocked && hasPassword
                     ? shareLinkService.decryptPasswordForAdmin(link) : null);
-                return templateNameResolver
-                    .resolveTemplateNameOrDefault(request.exchange(), "share")
-                    .flatMap(templateName -> ServerResponse.ok()
-                        .contentType(MediaType.TEXT_HTML)
-                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                        .header("Referrer-Policy", "no-referrer")
-                        .header("X-Robots-Tag", "noindex")
-                        .render(templateName, model));
+                return brandingResolver.resolve()
+                    .map(branding -> withBranding(model, branding,
+                        link.getSpec().getTitle()))
+                    .flatMap(m -> renderTemplate(request, HttpStatus.OK, m));
             })
             .onErrorResume(ResponseStatusException.class, e ->
                 renderError(request, e));
@@ -114,6 +114,29 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
         model.put("slug", "");
         model.put("hasPassword", false);
         model.put("unlocked", false);
+        return brandingResolver.resolve()
+            .map(branding -> withBranding(model, branding, "分享不可用"))
+            .flatMap(m -> renderTemplate(request, status, m));
+    }
+
+    /**
+     * 写入品牌信息与页面标题。站点名为空时标题后缀回退「文件分享」。
+     */
+    private static Map<String, Object> withBranding(Map<String, Object> model,
+                                                    SiteBranding branding,
+                                                    String pageTitle) {
+        model.put("siteTitle", branding.title());
+        model.put("siteSubtitle", branding.subtitle());
+        model.put("siteLogo", branding.logo());
+        model.put("siteFavicon", branding.favicon());
+        var suffix = branding.hasTitle() ? branding.title() : "文件分享";
+        model.put("pageTitle", pageTitle + " - " + suffix);
+        return model;
+    }
+
+    /** 统一渲染入口：三个安全响应头集中在此，避免两处重复。 */
+    private Mono<ServerResponse> renderTemplate(ServerRequest request, HttpStatusCode status,
+                                                Map<String, Object> model) {
         return templateNameResolver
             .resolveTemplateNameOrDefault(request.exchange(), "share")
             .flatMap(templateName -> ServerResponse.status(status)
