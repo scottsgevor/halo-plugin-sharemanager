@@ -225,7 +225,7 @@
   </style>
 </head>
 <body th:class="${error} ? 'error-page' : (${unlocked} ? 'unlocked' : 'locked')"
-      th:attr="data-slug=${slug},data-title=${shareTitle},data-token=${token},data-api=${apiBase}">
+      th:attr="data-slug=${slug},data-title=${shareTitle},data-expires=${expiresAt},data-has-password=${hasPassword},data-token=${token},data-api=${apiBase}">
 <main class="wrap">
   <section class="card error" th:if="${error}">
     <div class="icon">!</div>
@@ -286,8 +286,12 @@
   var body = document.body;
   var slug = body.getAttribute('data-slug') || '';
   var shareTitle = body.getAttribute('data-title') || '';
+  var shareExpiresAt = body.getAttribute('data-expires') || '';
+  var hasPassword = body.getAttribute('data-has-password') === 'true';
   var apiBase = body.getAttribute('data-api') || '';
   var storageKey = 'sharemanager-token-' + slug;
+  // 仅缓存访客自己提交并通过验证的提取码，用于复制分享文案
+  var passwordKey = 'sharemanager-password-' + slug;
   var token = body.getAttribute('data-token') || '';
 
   // 站点 Logo 加载失败时移除，避免破图占位（须在提前 return 之前绑定）。
@@ -497,6 +501,7 @@
   function lockView() {
     token = '';
     try { sessionStorage.removeItem(storageKey); } catch (e) { /* ignore */ }
+    try { sessionStorage.removeItem(passwordKey); } catch (e) { /* ignore */ }
     body.classList.remove('unlocked');
     body.classList.add('locked');
     body.removeAttribute('data-token');
@@ -711,6 +716,8 @@
           return;
         }
         var result = await resp.json();
+        // 仅记录访客亲手输入并通过验证的提取码（服务端不下发明文）
+        try { sessionStorage.setItem(passwordKey, password); } catch (e) { /* ignore */ }
         unlockView(result.token || '');
         try {
           await loadAndRender(result.token || '');
@@ -747,9 +754,29 @@
     searchEl.addEventListener('input', renderFiltered);
   }
 
+  // 与 ui/src/utils.ts 的 formatShareCopyText 保持完全一致的复制格式，改动时需同步
+  function expiryText(iso) {
+    if (!iso) return '永久有效';
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return '永久有效';
+    if (date.getTime() <= Date.now()) return '已过期';
+    return date.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  function formatShareCopyText(url) {
+    var password = '';
+    try { password = sessionStorage.getItem(passwordKey) || ''; } catch (e) { /* ignore */ }
+    return [
+      '链接：' + url,
+      '分享标题：' + shareTitle,
+      '有效期限：' + expiryText(shareExpiresAt),
+      '提取码：' + (hasPassword ? (password || '****') : '无')
+    ].join('\n');
+  }
+
   async function copyCleanShareUrl() {
-    // 仅复制分享页 URL：不拼接提取码，也不携带 token
-    var text = location.origin + location.pathname;
+    // 复制分享页 URL（不含 token）；提取码只取访客本地提交缓存
+    var text = formatShareCopyText(location.origin + location.pathname);
     var ok = false;
     try {
       if (navigator.clipboard && window.isSecureContext) {
