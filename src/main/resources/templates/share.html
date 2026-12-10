@@ -9,14 +9,26 @@
   <title th:text="${pageTitle}">文件分享</title>
   <style>
     :root {
+      color-scheme: light dark;
+
       --bg: #f4f6fb;
       --card: #ffffff;
+      --input-bg: #ffffff;
       --text: #1f2430;
       --muted: #6b7280;
       --primary: #3b82f6;
       --primary-dark: #2563eb;
       --border: #e5e7eb;
       --danger: #dc2626;
+      --bg-gradient-start: #eef4ff;
+      --bg-gradient-end: #f7f9fc;
+      --shadow: rgba(31, 36, 48, 0.08);
+      --btn-text: #ffffff;
+      --progress-track: #e5e7eb;
+      --file-hover: #f3f6fc;
+      --dl-border: #bfdbfe;
+      --dl-hover: #eff6ff;
+      --error-icon-bg: #fef2f2;
     }
     * { box-sizing: border-box; }
     body {
@@ -24,7 +36,7 @@
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-      background: linear-gradient(160deg, #eef4ff 0%, var(--bg) 45%, #f7f9fc 100%);
+      background: linear-gradient(160deg, var(--bg-gradient-start) 0%, var(--bg) 45%, var(--bg-gradient-end) 100%);
       color: var(--text);
       display: flex;
       flex-direction: column;
@@ -38,7 +50,7 @@
       border: 1px solid var(--border);
       border-radius: 16px;
       padding: 32px;
-      box-shadow: 0 12px 40px rgba(31, 36, 48, 0.08);
+      box-shadow: 0 12px 40px var(--shadow);
     }
     h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.35; word-break: break-word; }
     .desc { margin: 0 0 8px; color: var(--muted); font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
@@ -57,6 +69,8 @@
     .brand-tag { font-size: 12px; color: var(--muted); }
     .unlock { display: flex; flex-direction: column; gap: 12px; max-width: 360px; }
     .unlock .hint { margin: 0; color: var(--muted); font-size: 14px; }
+    input { background: var(--input-bg); color: var(--text); }
+    input::placeholder { color: var(--muted); }
     input[type="text"] {
       width: 100%;
       padding: 12px 14px;
@@ -77,7 +91,7 @@
       border: none;
       border-radius: 10px;
       background: var(--primary);
-      color: #fff;
+      color: var(--btn-text);
       font-size: 15px;
       cursor: pointer;
       text-decoration: none;
@@ -95,7 +109,7 @@
       font-size: 14px; outline: none; transition: border-color .15s;
     }
     .search:focus { border-color: var(--primary); }
-    .zip-progress { height: 6px; background: #e5e7eb; border-radius: 999px; overflow: hidden; margin: 0 0 12px; }
+    .zip-progress { height: 6px; background: var(--progress-track); border-radius: 999px; overflow: hidden; margin: 0 0 12px; }
     .zip-progress[hidden] { display: none; }
     .zip-progress .bar { height: 100%; width: 0; background: var(--primary); transition: width .15s; }
     .files-msg { margin: 0 0 10px; font-size: 13px; color: var(--muted); min-height: 18px; }
@@ -125,7 +139,7 @@
       border-radius: 8px;
       font-size: 14px;
     }
-    .file:hover { background: #f3f6fc; }
+    .file:hover { background: var(--file-hover); }
     .file .name { flex: 1; word-break: break-all; }
     .file .size { color: var(--muted); font-size: 12px; white-space: nowrap; }
     .file .dl {
@@ -133,16 +147,16 @@
       text-decoration: none;
       font-size: 13px;
       white-space: nowrap;
-      border: 1px solid #bfdbfe;
+      border: 1px solid var(--dl-border);
       padding: 4px 12px;
       border-radius: 999px;
     }
-    .file .dl:hover { background: #eff6ff; }
+    .file .dl:hover { background: var(--dl-hover); }
     .loading, .empty { color: var(--muted); font-size: 14px; padding: 16px 0; text-align: center; }
     .error { text-align: center; }
     .error .icon {
       width: 56px; height: 56px; margin: 8px auto 16px;
-      border-radius: 50%; background: #fef2f2; color: var(--danger);
+      border-radius: 50%; background: var(--error-icon-bg); color: var(--danger);
       display: flex; align-items: center; justify-content: center;
       font-size: 28px; font-weight: 700;
     }
@@ -159,6 +173,54 @@
       body { padding: 20px 12px; }
       .card { padding: 22px; }
       h1 { font-size: 20px; }
+    }
+    input:focus-visible,
+    .search:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+    .btn:focus-visible,
+    .file .dl:focus-visible,
+    .brand-name:focus-visible,
+    .site-footer a:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+    summary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+      border-radius: 6px;
+    }
+    /* 支持 :has 时把焦点环画在外层 details 上，避免与圆角边框形成双层套框 */
+    details:has(> summary:focus-visible) {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    details:has(> summary:focus-visible) > summary:focus-visible {
+      outline: none;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f1115;
+        --card: #171a21;
+        --input-bg: #0f1115;
+        --text: #e5e7eb;
+        --muted: #9aa1ad;
+        --primary: #60a5fa;
+        --primary-dark: #3b82f6;
+        --border: #2a2f3a;
+        --danger: #f87171;
+        --bg-gradient-start: #161b26;
+        --bg-gradient-end: #12151c;
+        --shadow: rgba(0, 0, 0, 0.4);
+        --btn-text: #0f1115;
+        --progress-track: #2a2f3a;
+        --file-hover: #1e232d;
+        --dl-border: #1e3a5f;
+        --dl-hover: #1a2333;
+        --error-icon-bg: #3b1a1a;
+      }
     }
   </style>
 </head>
