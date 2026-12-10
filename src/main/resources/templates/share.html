@@ -189,6 +189,14 @@
       outline-offset: -2px;
       border-radius: 6px;
     }
+    /* 支持 :has 时把焦点环画在外层 details 上，避免与圆角边框形成双层套框 */
+    details:has(> summary:focus-visible) {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+    details:has(> summary:focus-visible) > summary:focus-visible {
+      outline: none;
+    }
     @media (prefers-color-scheme: dark) {
       :root {
         --bg: #0f1115;
