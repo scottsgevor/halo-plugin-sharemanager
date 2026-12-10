@@ -3,6 +3,7 @@ package cn.foliagepeer.sharemanager.service;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.util.Ids;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -38,6 +39,14 @@ public class AttachmentUploadService {
 
     private static final Duration ORPHAN_MIN_AGE = Duration.ofHours(24);
 
+    /** 存储文件名随机前缀长度：字符集 34 个，16 位约 81 bit 熵，无法枚举。 */
+    private static final int STORAGE_PREFIX_LENGTH = 16;
+
+    /** 存储文件名的 UTF-8 字节上限（Halo 为 255，留余量防长中文名触发文件系统限制）。 */
+    private static final int MAX_FILENAME_BYTES = 240;
+
+    private static final int MAX_EXTENSION_BYTES = 32;
+
     private final AttachmentService attachmentService;
 
     private final ReactiveExtensionClient client;
@@ -49,16 +58,19 @@ public class AttachmentUploadService {
         return ensureGroup(shareName, shareTitle)
             .flatMap(groupName -> shareSettingsService.attachmentPolicyName()
                 .flatMap(policyName -> attachmentService.upload(policyName, groupName,
-                    fileNameOf(displayPath), content, mediaType))
-                .flatMap(attachment -> tagAttachment(attachment, shareName)
+                    storageFileNameOf(displayPath), content, mediaType))
+                .flatMap(attachment -> tagAttachment(attachment, shareName,
+                    fileNameOf(displayPath))
                     .onErrorResume(e -> deleteAttachment(
                         attachment.getMetadata().getName()).then(Mono.error(e)))));
     }
 
     /**
-     * 给上传附件打分享 label，供按分享精确查询（替代全表扫描）。
+     * 给上传附件打分享 label，供按分享精确查询（替代全表扫描）；
+     * 同时把显示名恢复为原文件名（存储文件名带随机前缀）。
      */
-    private Mono<Attachment> tagAttachment(Attachment attachment, String shareName) {
+    private Mono<Attachment> tagAttachment(Attachment attachment, String shareName,
+                                           String displayName) {
         var name = attachment.getMetadata().getName();
         return Mono.defer(() -> client.fetch(Attachment.class, name).flatMap(fresh -> {
                 var metadata = fresh.getMetadata();
@@ -66,6 +78,9 @@ public class AttachmentUploadService {
                     ? new HashMap<String, String>() : new HashMap<>(metadata.getLabels());
                 labels.put(ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName);
                 metadata.setLabels(labels);
+                if (fresh.getSpec() != null) {
+                    fresh.getSpec().setDisplayName(displayName);
+                }
                 return client.update(fresh);
             }))
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
@@ -111,6 +126,30 @@ public class AttachmentUploadService {
         var slash = normalized.lastIndexOf('/');
         var name = slash >= 0 ? normalized.substring(slash + 1) : normalized;
         return name.isBlank() ? "file" : name;
+    }
+
+    /**
+     * 交给存储策略的文件名：原文件名前加随机前缀，避免按原名猜出直链。
+     *
+     * <p>拼接后超过 UTF-8 字节上限时退化为「前缀+扩展名」，扩展名供存储策略校验 MIME。
+     */
+    static String storageFileNameOf(String displayPath) {
+        var name = fileNameOf(displayPath);
+        var prefix = Ids.randomId(STORAGE_PREFIX_LENGTH);
+        var candidate = prefix + "-" + name;
+        if (utf8Length(candidate) <= MAX_FILENAME_BYTES) {
+            return candidate;
+        }
+        var dot = name.lastIndexOf('.');
+        var extension = dot > 0 ? name.substring(dot) : "";
+        if (utf8Length(extension) > MAX_EXTENSION_BYTES) {
+            extension = "";
+        }
+        return prefix + extension;
+    }
+
+    private static int utf8Length(String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 
     public static ShareLink.Item toItem(Attachment attachment, String path, long size) {

@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
@@ -65,7 +67,8 @@ class AttachmentUploadServiceTest {
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("default-policy"));
         var attachment = attachment("att-1", "default-policy");
         when(attachmentService.upload(eq("default-policy"), eq("share-share001"),
-            eq("a.txt"), anyFlux(), eq(MediaType.TEXT_PLAIN)))
+            argThat(name -> name.matches("[a-z2-9]{16}-a\\.txt")), anyFlux(),
+            eq(MediaType.TEXT_PLAIN)))
             .thenReturn(Mono.just(attachment));
         when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
         when(client.update(any(Attachment.class)))
@@ -84,8 +87,53 @@ class AttachmentUploadServiceTest {
         assertEquals("share-share001", created.getMetadata().getName());
         assertEquals("true", created.getMetadata().getLabels().get(Group.HIDDEN_LABEL));
         assertEquals("分享：标题", created.getSpec().getDisplayName());
+        assertEquals("a.txt", attachment.getSpec().getDisplayName());
         assertEquals("share001", attachment.getMetadata().getLabels()
             .get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT));
+    }
+
+    @Test
+    void storageFileNameIsUnguessable() {
+        var first = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
+        var second = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
+
+        assertTrue(first.matches("[a-z2-9]{16}-期末试卷\\.pdf"), first);
+        assertFalse(first.equals(second));
+        assertTrue(AttachmentUploadService.storageFileNameOf("dir/")
+            .matches("[a-z2-9]{16}-file"));
+    }
+
+    @Test
+    void storageFileNameFitsUtf8ByteLimit() {
+        var longName = "长".repeat(84) + ".docx";
+        var stored = AttachmentUploadService.storageFileNameOf(longName);
+
+        assertTrue(stored.getBytes(StandardCharsets.UTF_8).length <= 240, stored);
+        assertTrue(stored.matches("[a-z2-9]{16}\\.docx"), stored);
+        assertTrue(AttachmentUploadService.storageFileNameOf(
+            "长".repeat(84) + "." + "x".repeat(40)).matches("[a-z2-9]{16}"));
+    }
+
+    @Test
+    void displayNameRestoredToOriginalName() {
+        when(client.fetch(Group.class, "share-share001"))
+            .thenReturn(Mono.just(group("share-share001")));
+        when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
+        var attachment = attachment("att-3", "p");
+        when(attachmentService.upload(eq("p"), eq("share-share001"),
+            argThat(name -> name.matches("[a-z2-9]{16}-a\\.txt")), anyFlux(), any()))
+            .thenAnswer(invocation -> {
+                attachment.getSpec().setDisplayName(invocation.getArgument(2));
+                return Mono.just(attachment);
+            });
+        when(client.fetch(Attachment.class, "att-3")).thenReturn(Mono.just(attachment));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.upload("share001", "t", "dir/a.txt", Flux.empty(),
+            MediaType.TEXT_PLAIN).block();
+
+        assertEquals("a.txt", attachment.getSpec().getDisplayName());
     }
 
     @Test
@@ -94,8 +142,8 @@ class AttachmentUploadServiceTest {
             .thenReturn(Mono.just(group("share-share001")));
         when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
         var attachment = attachment("att-2", "p");
-        when(attachmentService.upload(eq("p"), eq("share-share001"), eq("a"),
-            anyFlux(), any()))
+        when(attachmentService.upload(eq("p"), eq("share-share001"),
+            argThat(name -> name.matches("[a-z2-9]{16}-a")), anyFlux(), any()))
             .thenReturn(Mono.just(attachment));
         when(client.fetch(Attachment.class, "att-2")).thenReturn(Mono.just(attachment));
         when(client.update(any(Attachment.class)))
