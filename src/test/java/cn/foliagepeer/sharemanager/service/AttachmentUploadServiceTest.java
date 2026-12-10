@@ -283,6 +283,32 @@ class AttachmentUploadServiceTest {
         }
         verify(client, never()).delete(any(Attachment.class));
         verify(client).delete(group);
+        verify(protectedAttachmentRegistry).unprotect("att-a", "share001");
+        verify(protectedAttachmentRegistry).unprotect("att-b", "share001");
+    }
+
+    @Test
+    void retainAttachmentReturnsTrueAndDoesNotUnprotectItself() {
+        var attachment = shareAttachment("att-c", "share001");
+        when(client.fetch(Attachment.class, "att-c")).thenReturn(Mono.just(attachment));
+        when(client.update(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        var retained = service.retainAttachment("att-c").block();
+
+        assertEquals(Boolean.TRUE, retained);
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
+    }
+
+    @Test
+    void retainAttachmentReturnsFalseOnError() {
+        when(client.fetch(Attachment.class, "att-d"))
+            .thenReturn(Mono.error(new RuntimeException("boom")));
+
+        var retained = service.retainAttachment("att-d").block();
+
+        assertEquals(Boolean.FALSE, retained);
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
     }
 
     @Test

@@ -2,6 +2,7 @@ package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -10,6 +11,7 @@ import static org.mockito.Mockito.when;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import run.halo.app.core.extension.attachment.Attachment;
@@ -189,11 +191,39 @@ class ProtectedAttachmentRegistryTest {
         registry.protect(attachment, ShareLink.SourceType.UPLOADED, "share1");
         assertTrue(registry.isProtected("upload/期末试卷.pdf"));
 
-        registry.unprotectAll("att-1");
+        registry.unprotect("att-1", "share1");
         assertFalse(registry.isProtected("upload/期末试卷.pdf"));
 
         registry.protect(attachment, ShareLink.SourceType.UPLOADED, "share1");
         registry.clear();
         assertEquals(0, registry.size());
+    }
+
+    @Test
+    void protectKeepsFirstAttachmentNameOnPathConflict() {
+        registry.protect("att-A", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+        registry.protect("att-B", "upload/a.png", ShareLink.SourceType.UPLOADED, "s2");
+
+        var entry = registry.entry("upload/a.png");
+
+        assertNotNull(entry);
+        assertEquals("att-A", entry.attachmentName());
+        assertEquals(Set.of("s1", "s2"), entry.shareNames());
+    }
+
+    @Test
+    void unprotectSecondAttachmentOnSharedPathIsSafe() {
+        registry.protect("att-A", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+        registry.protect("att-B", "upload/a.png", ShareLink.SourceType.UPLOADED, "s2");
+
+        registry.unprotect("att-B", "s2");
+
+        var entry = registry.entry("upload/a.png");
+        assertNotNull(entry);
+        assertEquals("att-A", entry.attachmentName());
+        assertTrue(registry.isProtected("upload/a.png"));
+
+        registry.unprotect("att-A", "s1");
+        assertFalse(registry.isProtected("upload/a.png"));
     }
 }

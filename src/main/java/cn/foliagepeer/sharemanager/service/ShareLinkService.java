@@ -267,17 +267,31 @@ public class ShareLinkService {
     }
 
     private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
-        if (item.getAttachmentName() != null) {
-            // 引用计数：仅移除该分享的引用，多分享共享同一附件时仍保持保护
-            protectedAttachmentRegistry.unprotect(item.getAttachmentName(), shareName);
+        var attachmentName = item.getAttachmentName();
+        if (attachmentName == null) {
+            return Mono.empty();
         }
-        if (item.getSourceType() == ShareLink.SourceType.UPLOADED
-            && item.getAttachmentName() != null) {
-            return attachmentUploadService.shouldDelete()
-                ? attachmentUploadService.deleteAttachment(item.getAttachmentName()).then()
-                : attachmentUploadService.retainAttachment(item.getAttachmentName());
+        // 引用（ATTACHMENT 来源）：附件本身不动，仅移除该分享的引用
+        if (item.getSourceType() != ShareLink.SourceType.UPLOADED) {
+            protectedAttachmentRegistry.unprotect(attachmentName, shareName);
+            return Mono.empty();
         }
-        return Mono.empty();
+        // 本插件上传：先删/保留附件，成功后才移出保护索引（失败则保持保护，避免直链泄露）
+        return attachmentUploadService.shouldDelete()
+            ? attachmentUploadService.deleteAttachment(attachmentName)
+                .doOnNext(deleted -> {
+                    if (Boolean.TRUE.equals(deleted)) {
+                        protectedAttachmentRegistry.unprotect(attachmentName, shareName);
+                    }
+                })
+                .then()
+            : attachmentUploadService.retainAttachment(attachmentName)
+                .doOnNext(retained -> {
+                    if (Boolean.TRUE.equals(retained)) {
+                        protectedAttachmentRegistry.unprotect(attachmentName, shareName);
+                    }
+                })
+                .then();
     }
 
     public Mono<Void> delete(String name) {
