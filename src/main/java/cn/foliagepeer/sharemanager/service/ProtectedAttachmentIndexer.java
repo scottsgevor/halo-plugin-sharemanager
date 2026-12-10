@@ -30,19 +30,24 @@ public class ProtectedAttachmentIndexer {
     private final ProtectedAttachmentRegistry registry;
 
     public Mono<Long> rebuild() {
-        return Mono.fromCallable(registry::beginRebuild)
-            .flatMap(builder -> builder == null ? Mono.empty()
-                : indexUploaded(builder)
-                    .flatMap(uploaded -> indexImported(builder)
-                        .map(imported -> uploaded + imported))
-                    .doOnNext(total -> log.info("受保护附件索引重建完成：{} 个引用", total))
-                    .doOnSuccess(total -> registry.commitSnapshot(builder))
-                    .doOnError(e -> {
-                        log.warn("受保护附件索引重建失败，保留旧索引", e);
-                        registry.abortRebuild();
-                    })
-                    // 仅拿到 builder 的这次重建负责 abort；防重入跳过的分支不触碰状态
-                    .doOnCancel(registry::abortRebuild));
+        return Mono.defer(() -> {
+            var builder = registry.beginRebuild();
+            if (builder == null) {
+                log.debug("已有重建在进行，跳过本轮");
+                return Mono.empty();
+            }
+            return indexUploaded(builder)
+                .flatMap(uploaded -> indexImported(builder)
+                    .map(imported -> uploaded + imported))
+                .doOnNext(total -> log.info("受保护附件索引重建完成：{} 个引用", total))
+                .doOnSuccess(total -> registry.commitSnapshot(builder))
+                .doOnError(e -> {
+                    log.warn("受保护附件索引重建失败，保留旧索引", e);
+                    registry.abortRebuild();
+                })
+                // 仅拿到 builder 的这次重建负责 abort；防重入跳过的分支不触碰状态
+                .doOnCancel(registry::abortRebuild);
+        });
     }
 
     private Mono<Long> indexUploaded(ProtectedAttachmentRegistry.SnapshotBuilder builder) {

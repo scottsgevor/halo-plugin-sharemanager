@@ -78,6 +78,8 @@ public class ShareManagerPlugin extends BasePlugin {
 
     @Override
     public void start() {
+        // fail-closed 窗口从 start() 起算，精确覆盖首次索引重建
+        protectedAttachmentRegistry.markStarted();
         schemeManager.register(ShareLink.class, indexSpecs -> {
             indexSpecs.add(IndexSpecs.<ShareLink, String>single("spec.slug", String.class)
                 .indexFunc(link -> link.getSpec().getSlug()));
