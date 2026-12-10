@@ -107,6 +107,65 @@ class ProtectedAttachmentRegistryTest {
     }
 
     @Test
+    void commitSnapshotReplacesAtomically() {
+        registry.protect("old", "upload/old.png", ShareLink.SourceType.UPLOADED, "s1");
+        var builder = registry.beginRebuild();
+        builder.protect("new", "upload/new.png", ShareLink.SourceType.UPLOADED, "s2");
+
+        registry.commitSnapshot(builder);
+
+        assertFalse(registry.isProtected("upload/old.png"));
+        assertTrue(registry.isProtected("upload/new.png"));
+        assertEquals(1, registry.size());
+    }
+
+    @Test
+    void commitSnapshotReplaysMutationsDuringRebuild() {
+        var builder = registry.beginRebuild();
+        registry.protect("live", "upload/live.png", ShareLink.SourceType.UPLOADED, "s1");
+
+        registry.commitSnapshot(builder);
+
+        assertTrue(registry.isProtected("upload/live.png"));
+    }
+
+    @Test
+    void commitSnapshotReplaysUnprotectDuringRebuild() {
+        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+        var builder = registry.beginRebuild();
+        builder.protect("att-1", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+
+        registry.unprotect("att-1", "s1");
+        registry.commitSnapshot(builder);
+
+        assertFalse(registry.isProtected("upload/a.png"));
+    }
+
+    @Test
+    void abortRebuildKeepsOldIndex() {
+        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+        registry.beginRebuild();
+
+        registry.abortRebuild();
+
+        assertTrue(registry.isProtected("upload/a.png"));
+    }
+
+    @Test
+    void protectDuringRebuildAppliedTwiceIsIdempotent() {
+        when(settings.shouldProtectImportedAttachments()).thenReturn(true);
+        var builder = registry.beginRebuild();
+        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.ATTACHMENT, "s1");
+        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.ATTACHMENT, "s1");
+
+        registry.commitSnapshot(builder);
+
+        assertTrue(registry.isProtected("upload/a.png"));
+        registry.unprotect("att-1", "s1");
+        assertFalse(registry.isProtected("upload/a.png"));
+    }
+
+    @Test
     void protectsFromAttachmentAnnotationAndClearsAll() {
         var attachment = new Attachment();
         var metadata = new Metadata();

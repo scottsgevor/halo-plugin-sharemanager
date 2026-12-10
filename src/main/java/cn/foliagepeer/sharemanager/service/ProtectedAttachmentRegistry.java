@@ -6,9 +6,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.util.UriUtils;
@@ -18,9 +22,10 @@ import run.halo.app.core.extension.attachment.Constant;
 /**
  * 受保护附件索引：归一化相对路径 → 引用计数条目。
  *
- * <p>热路径只做内存 Map 查找与设置缓存读取，零 I/O；索引覆盖 UPLOADED 与 ATTACHMENT
- * 两类来源，是否拦截在 {@link #isProtected(String)} 中按设置实时判定。
+ * <p>热路径 {@link #isProtected(String)} 只读 volatile 快照，无锁零 I/O；
+ * 重建采用「独立快照构建 + 原子替换 + 期间变更重放」，不存在清空窗口。
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class ProtectedAttachmentRegistry {
@@ -29,14 +34,65 @@ public class ProtectedAttachmentRegistry {
 
     private final ShareSettingsService shareSettingsService;
 
-    /** 归一化相对路径（如 upload/期末试卷.pdf）→ 受保护条目。 */
-    private final Map<String, ProtectedEntry> byPath = new ConcurrentHashMap<>();
+    private record Snapshot(Map<String, ProtectedEntry> byPath,
+                            Map<String, String> pathByAttachmentName) {
+        static Snapshot empty() {
+            return new Snapshot(new ConcurrentHashMap<>(), new ConcurrentHashMap<>());
+        }
+    }
 
-    /** attachmentName → 归一化相对路径（删除/保留时反查）。 */
-    private final Map<String, String> pathByAttachmentName = new ConcurrentHashMap<>();
+    private volatile Snapshot snapshot = Snapshot.empty();
+
+    private final AtomicBoolean rebuilding = new AtomicBoolean(false);
+
+    private final Queue<Mutation> replayQueue = new ConcurrentLinkedQueue<>();
+
+    private final Object lock = new Object();
 
     public record ProtectedEntry(String attachmentName, ShareLink.SourceType sourceType,
                                  Set<String> shareNames) {
+    }
+
+    /** 实时变更记录，用于快照提交后重放。 */
+    private record Mutation(boolean protect, String attachmentName, String key,
+                            ShareLink.SourceType sourceType, String shareName) {
+    }
+
+    /** 快照构建器：重建期间只写自己的 Map，不触碰 live 索引。 */
+    public static final class SnapshotBuilder {
+
+        private final Map<String, ProtectedEntry> byPath = new ConcurrentHashMap<>();
+
+        private final Map<String, String> pathByAttachmentName = new ConcurrentHashMap<>();
+
+        void protect(Attachment attachment, ShareLink.SourceType sourceType,
+                     String shareName) {
+            if (attachment == null || attachment.getMetadata() == null) {
+                return;
+            }
+            var annotations = attachment.getMetadata().getAnnotations();
+            var relativePath = annotations == null ? null
+                : annotations.get(Constant.LOCAL_REL_PATH_ANNO_KEY);
+            protect(attachment.getMetadata().getName(), relativePath, sourceType, shareName);
+        }
+
+        void protect(String attachmentName, String relativePath,
+                     ShareLink.SourceType sourceType, String shareName) {
+            if (!StringUtils.hasText(attachmentName) || !StringUtils.hasText(shareName)
+                || sourceType == null) {
+                return;
+            }
+            var key = normalizeRelativePath(relativePath);
+            if (key == null) {
+                return;
+            }
+            applyProtect(byPath, pathByAttachmentName,
+                new Mutation(true, attachmentName, key, sourceType, shareName));
+        }
+
+        public int size() {
+            return byPath.size();
+        }
     }
 
     public void protect(String attachmentName, String relativePath,
@@ -49,14 +105,13 @@ public class ProtectedAttachmentRegistry {
         if (key == null) {
             return;
         }
-        byPath.compute(key, (path, existing) -> {
-            var shares = existing == null
-                ? new HashSet<String>() : new HashSet<>(existing.shareNames());
-            shares.add(shareName);
-            var type = existing == null ? sourceType : existing.sourceType();
-            return new ProtectedEntry(attachmentName, type, Set.copyOf(shares));
-        });
-        pathByAttachmentName.put(attachmentName, key);
+        var mutation = new Mutation(true, attachmentName, key, sourceType, shareName);
+        synchronized (lock) {
+            if (rebuilding.get()) {
+                replayQueue.add(mutation);
+            }
+            applyProtect(snapshot.byPath(), snapshot.pathByAttachmentName(), mutation);
+        }
     }
 
     public void protect(Attachment attachment, ShareLink.SourceType sourceType,
@@ -71,52 +126,52 @@ public class ProtectedAttachmentRegistry {
     }
 
     public void unprotect(String attachmentName, String shareName) {
-        var path = attachmentName == null ? null : pathByAttachmentName.get(attachmentName);
-        if (path == null) {
+        if (attachmentName == null) {
             return;
         }
-        byPath.computeIfPresent(path, (key, entry) -> {
-            var shares = new HashSet<>(entry.shareNames());
-            shares.remove(shareName);
-            if (shares.isEmpty()) {
-                pathByAttachmentName.remove(entry.attachmentName(), key);
-                return null;
+        synchronized (lock) {
+            var path = snapshot.pathByAttachmentName().get(attachmentName);
+            if (path == null) {
+                return;
             }
-            return new ProtectedEntry(entry.attachmentName(), entry.sourceType(),
-                Set.copyOf(shares));
-        });
+            var mutation = new Mutation(false, attachmentName, path, null, shareName);
+            if (rebuilding.get()) {
+                replayQueue.add(mutation);
+            }
+            applyUnprotect(snapshot.byPath(), snapshot.pathByAttachmentName(), mutation);
+        }
     }
 
     public void unprotectShare(String shareName) {
         if (!StringUtils.hasText(shareName)) {
             return;
         }
-        for (var path : new ArrayList<>(byPath.keySet())) {
-            byPath.computeIfPresent(path, (key, entry) -> {
-                if (!entry.shareNames().contains(shareName)) {
-                    return entry;
+        synchronized (lock) {
+            for (var entry : new ArrayList<>(snapshot.byPath().entrySet())) {
+                if (entry.getValue().shareNames().contains(shareName)) {
+                    // 通过 unprotect 同步记录重放变更（synchronized 可重入）
+                    unprotect(entry.getValue().attachmentName(), shareName);
                 }
-                var shares = new HashSet<>(entry.shareNames());
-                shares.remove(shareName);
-                if (shares.isEmpty()) {
-                    pathByAttachmentName.remove(entry.attachmentName(), key);
-                    return null;
-                }
-                return new ProtectedEntry(entry.attachmentName(), entry.sourceType(),
-                    Set.copyOf(shares));
-            });
+            }
         }
     }
 
     public void unprotectAll(String attachmentName) {
-        var path = attachmentName == null ? null : pathByAttachmentName.remove(attachmentName);
-        if (path != null) {
-            byPath.remove(path);
+        if (attachmentName == null) {
+            return;
+        }
+        synchronized (lock) {
+            var path = snapshot.pathByAttachmentName().get(attachmentName);
+            if (path == null) {
+                return;
+            }
+            snapshot.byPath().remove(path);
+            snapshot.pathByAttachmentName().remove(attachmentName);
         }
     }
 
     public boolean isProtected(String normalizedPath) {
-        var entry = normalizedPath == null ? null : byPath.get(normalizedPath);
+        var entry = normalizedPath == null ? null : snapshot.byPath().get(normalizedPath);
         if (entry == null) {
             return false;
         }
@@ -127,18 +182,107 @@ public class ProtectedAttachmentRegistry {
         };
     }
 
-    public void clear() {
-        byPath.clear();
-        pathByAttachmentName.clear();
-    }
-
-    public int size() {
-        return byPath.size();
+    /**
+     * 开启重建：此后实时变更额外记入重放队列。
+     *
+     * @return 构建器；已有重建在进行时返回 null（调用方跳过本轮）
+     */
+    public SnapshotBuilder beginRebuild() {
+        synchronized (lock) {
+            if (!rebuilding.compareAndSet(false, true)) {
+                return null;
+            }
+            replayQueue.clear();
+            return new SnapshotBuilder();
+        }
     }
 
     /**
-     * 请求拉径归一化：基于原始未解码路径，先拒绝异常序列，再严格解码一次。
+     * 提交快照：原子切换引用，随后重放重建期间的实时变更（幂等）。
+     */
+    public void commitSnapshot(SnapshotBuilder builder) {
+        if (builder == null) {
+            return;
+        }
+        synchronized (lock) {
+            var newSnapshot = new Snapshot(
+                new ConcurrentHashMap<>(builder.byPath),
+                new ConcurrentHashMap<>(builder.pathByAttachmentName));
+            snapshot = newSnapshot;
+            Mutation mutation;
+            while ((mutation = replayQueue.poll()) != null) {
+                if (mutation.protect()) {
+                    applyProtect(newSnapshot.byPath(), newSnapshot.pathByAttachmentName(),
+                        mutation);
+                } else {
+                    applyUnprotect(newSnapshot.byPath(), newSnapshot.pathByAttachmentName(),
+                        mutation);
+                }
+            }
+            rebuilding.set(false);
+        }
+    }
+
+    /** 重建失败/取消：丢弃重放队列，恢复实时写入，保留旧快照。 */
+    public void abortRebuild() {
+        synchronized (lock) {
+            replayQueue.clear();
+            rebuilding.set(false);
+        }
+    }
+
+    public void clear() {
+        synchronized (lock) {
+            snapshot = Snapshot.empty();
+            replayQueue.clear();
+            rebuilding.set(false);
+        }
+    }
+
+    public int size() {
+        return snapshot.byPath().size();
+    }
+
+    private static void applyProtect(Map<String, ProtectedEntry> byPath,
+                                     Map<String, String> pathIndex, Mutation mutation) {
+        byPath.compute(mutation.key(), (path, existing) -> {
+            var shares = existing == null
+                ? new HashSet<String>() : new HashSet<>(existing.shareNames());
+            shares.add(mutation.shareName());
+            var type = existing == null ? mutation.sourceType() : existing.sourceType();
+            // 同一路径已有条目时保留先到 attachmentName，避免反查映射错乱
+            var name = existing == null ? mutation.attachmentName() : existing.attachmentName();
+            if (existing != null && !existing.attachmentName().equals(mutation.attachmentName())) {
+                log.warn("路径 {} 被多个附件引用（{} 与 {}），保留先到者",
+                    path, existing.attachmentName(), mutation.attachmentName());
+            }
+            return new ProtectedEntry(name, type, Set.copyOf(shares));
+        });
+        pathIndex.put(mutation.attachmentName(), mutation.key());
+    }
+
+    private static void applyUnprotect(Map<String, ProtectedEntry> byPath,
+                                       Map<String, String> pathIndex, Mutation mutation) {
+        byPath.computeIfPresent(mutation.key(), (key, entry) -> {
+            var shares = new HashSet<>(entry.shareNames());
+            shares.remove(mutation.shareName());
+            if (shares.isEmpty()) {
+                // 仅当引用清空时才移除路径反查，避免误删先到者的映射
+                pathIndex.remove(entry.attachmentName(), key);
+                pathIndex.remove(mutation.attachmentName(), key);
+                return null;
+            }
+            return new ProtectedEntry(entry.attachmentName(), entry.sourceType(),
+                Set.copyOf(shares));
+        });
+    }
+
+    /**
+     * 请求路径归一化：基于原始未解码路径，先拒绝异常序列，再严格解码一次。
      * 按路径段判断 {@code .}/{@code ..}，不误杀 {@code a..b.png} 这类正常文件名。
+     *
+     * <p>返回 null 表示非法路径，过滤器必须直接 403（不可放行）：
+     * 防止 matrix 参数（{@code ;}）或双斜杠在服务端归一化后命中受保护文件造成绕过。
      *
      * @return 归一化相对路径（如 upload/期末试卷.pdf）；非法路径返回 null
      */
