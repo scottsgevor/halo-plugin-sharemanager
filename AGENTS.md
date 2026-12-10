@@ -13,6 +13,7 @@
      `git fetch origin && git rebase origin/main && git push --force-with-lease`
   6. `gh pr merge --squash --delete-branch -t "<type>: <中文描述>"`
 - PR 描述包含：变更内容、验证方式（命令/结果）。
+- 提交信息、PR 标题与正文使用自解释的技术描述；不出现内部临时编号（如任务代号、第 N 轮、内部层级缩写），如需关联上下文引用公开的 PR/Issue 编号。
 - 必须显式传 `-t` 指定 squash 提交标题：仓库的 `squash_merge_commit_message` 为 `PR_BODY`，不传 `-t` 时提交标题会取自 PR 正文，破坏 Conventional Commits 规范。
 
 ## main 分支保护
