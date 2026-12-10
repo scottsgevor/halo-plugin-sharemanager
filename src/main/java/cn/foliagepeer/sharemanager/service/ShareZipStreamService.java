@@ -8,6 +8,8 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
@@ -22,7 +24,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
@@ -75,11 +76,8 @@ public class ShareZipStreamService {
         .codecs(configurer -> configurer.defaultCodecs().maxInMemorySize(256 * 1024))
         .build();
 
-    @Value("${server.port:8090}")
-    private int serverPort;
-
-    /** ZIP 条目：展示路径 + 已解析下载地址。 */
-    public record ResolvedItem(String path, URI uri) {
+    /** ZIP 条目：展示路径 + 已解析下载目标。 */
+    public record ResolvedItem(String path, DownloadTarget target) {
     }
 
     /** 并发 ZIP 槽位耗尽。 */
@@ -187,20 +185,13 @@ public class ShareZipStreamService {
                         item.path() == null || item.path().isBlank() ? "file" : item.path(),
                         names);
                     names.add(entryName);
-                    var uri = absolute(item.uri());
                     zip.putNextEntry(new ZipEntry(entryName));
-                    webClient.get().uri(uri).retrieve()
-                        .bodyToFlux(DataBuffer.class)
-                        .publishOn(zipWriteScheduler, 8)
-                        .map(ShareZipStreamService::readBytes)
-                        .doOnNext(bytes -> {
-                            try {
-                                zip.write(bytes);
-                            } catch (IOException e) {
-                                throw new UncheckedIOException(e);
-                            }
-                        })
-                        .blockLast(READ_TIMEOUT);
+                    switch (item.target()) {
+                        case DownloadTarget.LocalFile local ->
+                            writeLocalEntry(zip, local.path());
+                        case DownloadTarget.RemoteUri remote ->
+                            writeRemoteEntry(zip, remote.uri());
+                    }
                     zip.closeEntry();
                 }
             } catch (Exception e) {
@@ -229,18 +220,29 @@ public class ShareZipStreamService {
         return e.getClass().getSimpleName() + ": " + message;
     }
 
-    private URI absolute(URI uri) {
-        if (uri == null) {
-            throw new IllegalStateException("无法解析下载地址");
+    private void writeLocalEntry(ZipOutputStream zip, Path path) throws IOException {
+        try (var input = Files.newInputStream(path)) {
+            var buffer = new byte[CHUNK_SIZE];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                zip.write(buffer, 0, read);
+            }
         }
-        if (uri.isAbsolute()) {
-            return uri;
-        }
-        var path = uri.toString();
-        while (path.startsWith("/")) {
-            path = path.substring(1);
-        }
-        return URI.create("http://127.0.0.1:" + serverPort + "/" + path);
+    }
+
+    private void writeRemoteEntry(ZipOutputStream zip, URI uri) {
+        webClient.get().uri(uri).retrieve()
+            .bodyToFlux(DataBuffer.class)
+            .publishOn(zipWriteScheduler, 8)
+            .map(ShareZipStreamService::readBytes)
+            .doOnNext(bytes -> {
+                try {
+                    zip.write(bytes);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            })
+            .blockLast(READ_TIMEOUT);
     }
 
     private static byte[] readBytes(DataBuffer buffer) {

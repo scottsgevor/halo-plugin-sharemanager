@@ -2,19 +2,25 @@ package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayInputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.buffer.DataBufferUtils;
+import org.springframework.http.MediaType;
 import org.springframework.test.util.ReflectionTestUtils;
 
 class ShareZipStreamServiceTest {
@@ -69,7 +75,8 @@ class ShareZipStreamServiceTest {
         try {
             var uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/file");
             var subscription = service.zipFlux(List.of(
-                new ShareZipStreamService.ResolvedItem("a.bin", uri))).subscribe();
+                new ShareZipStreamService.ResolvedItem("a.bin",
+                    new DownloadTarget.RemoteUri(uri)))).subscribe();
             Thread.sleep(200);
             subscription.dispose();
 
@@ -77,6 +84,33 @@ class ShareZipStreamServiceTest {
         } finally {
             release.countDown();
             server.stop(0);
+        }
+    }
+
+    @Test
+    void zipReadsLocalFileFromDisk() throws Exception {
+        var service = new ShareZipStreamService();
+        var slots = slotsOf(service);
+        var file = Files.createTempFile("share-zip-", ".txt");
+        Files.writeString(file, "hello-local");
+        try {
+            var data = DataBufferUtils.join(service.zipFlux(List.of(
+                new ShareZipStreamService.ResolvedItem("a.txt",
+                    new DownloadTarget.LocalFile(file, "a.txt", MediaType.TEXT_PLAIN))))
+            ).block();
+
+            assertNotNull(data);
+            var bytes = new byte[data.readableByteCount()];
+            data.read(bytes);
+            DataBufferUtils.release(data);
+            try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+                var entry = zip.getNextEntry();
+                assertNotNull(entry);
+                assertEquals("a.txt", entry.getName());
+            }
+            awaitPermits(slots, 3);
+        } finally {
+            Files.deleteIfExists(file);
         }
     }
 

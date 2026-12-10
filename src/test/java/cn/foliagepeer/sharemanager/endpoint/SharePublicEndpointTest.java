@@ -14,17 +14,24 @@ import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.service.AttachmentDownloadService;
+import cn.foliagepeer.sharemanager.service.DownloadTarget;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipStreamService;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -39,6 +46,10 @@ class SharePublicEndpointTest {
 
     private ShareSettingsService shareSettingsService;
 
+    private ShareStatsService shareStatsService;
+
+    private AttachmentDownloadService attachmentDownloadService;
+
     private RateLimiter rateLimiter;
 
     private SharePublicEndpoint endpoint;
@@ -47,12 +58,14 @@ class SharePublicEndpointTest {
     void setUp() {
         shareLinkService = mock(ShareLinkService.class);
         shareSettingsService = mock(ShareSettingsService.class);
+        shareStatsService = mock(ShareStatsService.class);
+        attachmentDownloadService = mock(AttachmentDownloadService.class);
         rateLimiter = new RateLimiter();
         when(shareSettingsService.trustedProxies()).thenReturn(List.of());
         endpoint = new SharePublicEndpoint(
             shareLinkService,
-            mock(ShareStatsService.class),
-            mock(AttachmentDownloadService.class),
+            shareStatsService,
+            attachmentDownloadService,
             mock(ShareZipStreamService.class),
             rateLimiter,
             shareSettingsService);
@@ -165,6 +178,65 @@ class SharePublicEndpointTest {
         assertEquals(HttpStatus.OK, response.statusCode());
         assertFalse(rateLimiter.isBlocked("ip|203.0.113.9|demo", 1, Duration.ofMinutes(1)));
         assertFalse(rateLimiter.isBlocked("fail|demo", 1, Duration.ofMinutes(1)));
+    }
+
+    @Test
+    void localFileResponseIncludesSecurityHeaders(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "share-", ".txt");
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
+
+        var response = endpoint.downloadSingle("share01", share("demo", false),
+            List.of(item), "i1").block();
+
+        assertEquals(HttpStatus.OK, response.statusCode());
+        assertEquals("nosniff",
+            response.headers().getFirst("X-Content-Type-Options"));
+        assertTrue(response.headers().getFirst(HttpHeaders.CONTENT_DISPOSITION)
+            .contains("UTF-8"));
+        assertEquals("no-store",
+            response.headers().getFirst(HttpHeaders.CACHE_CONTROL));
+        verify(shareStatsService).recordDownload("share01");
+        verify(shareStatsService).recordFileDownload("share01", "i1");
+    }
+
+    @Test
+    void missingLocalFileDoesNotRecordStats() {
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(Path.of("/nonexistent/share-x"), "x.txt",
+                MediaType.TEXT_PLAIN)));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.downloadSingle("share01", share("demo", false),
+                List.of(item), "i1").block());
+
+        assertEquals(404, error.getStatusCode().value());
+        verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    @Test
+    void remoteUriReturnsRedirectWithNoStore() {
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.RemoteUri(URI.create("https://s3.example/x"))));
+
+        var response = endpoint.downloadSingle("share01", share("demo", false),
+            List.of(item), "i1").block();
+
+        assertEquals(HttpStatus.FOUND, response.statusCode());
+        assertEquals(URI.create("https://s3.example/x"),
+            response.headers().getLocation());
+        assertEquals("no-store",
+            response.headers().getFirst(HttpHeaders.CACHE_CONTROL));
+    }
+
+    private static ShareLink.Item item(String id) {
+        var item = new ShareLink.Item();
+        item.setId(id);
+        item.setPath("a.txt");
+        return item;
     }
 
     private static ServerRequest request(String slug, String password, String remoteIp) {

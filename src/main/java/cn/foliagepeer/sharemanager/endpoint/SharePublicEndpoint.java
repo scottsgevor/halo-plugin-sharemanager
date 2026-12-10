@@ -5,6 +5,7 @@ import static org.springframework.http.MediaType.APPLICATION_JSON;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.service.AttachmentDownloadService;
+import cn.foliagepeer.sharemanager.service.DownloadTarget;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
@@ -12,11 +13,13 @@ import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipStreamService;
 import cn.foliagepeer.sharemanager.util.ClientIpResolver;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -30,6 +33,7 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
 import run.halo.app.extension.GroupVersion;
 
@@ -175,22 +179,49 @@ public class SharePublicEndpoint implements CustomEndpoint {
             });
     }
 
-    private Mono<ServerResponse> downloadSingle(String shareName, ShareLink link,
-                                                List<ShareLink.Item> items, String itemId) {
+    Mono<ServerResponse> downloadSingle(String shareName, ShareLink link,
+                                        List<ShareLink.Item> items, String itemId) {
         var item = items.stream()
             .filter(it -> itemId.equals(it.getId()))
             .findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件不存在"));
         return attachmentDownloadService.resolve(item)
-            .flatMap(uri -> {
+            .flatMap(target -> switch (target) {
+                case DownloadTarget.LocalFile local -> downloadLocal(shareName, item, local);
+                case DownloadTarget.RemoteUri remote -> downloadRemote(shareName, item, remote);
+            });
+    }
+
+    private Mono<ServerResponse> downloadLocal(String shareName, ShareLink.Item item,
+                                               DownloadTarget.LocalFile target) {
+        return Mono.fromCallable(() -> Files.isRegularFile(target.path()))
+            .subscribeOn(Schedulers.boundedElastic())
+            .flatMap(exists -> {
+                if (!exists) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "文件已丢失"));
+                }
                 shareStatsService.recordDownload(shareName);
                 shareStatsService.recordFileDownload(shareName, item.getId());
-                return ServerResponse.status(HttpStatus.FOUND)
-                    .location(uri)
+                return ServerResponse.ok()
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                        contentDisposition(target.fileName()))
+                    .contentType(target.mediaType())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                    .build();
+                    .header("X-Content-Type-Options", "nosniff")
+                    .bodyValue(new FileSystemResource(target.path()));
             });
+    }
+
+    private Mono<ServerResponse> downloadRemote(String shareName, ShareLink.Item item,
+                                                DownloadTarget.RemoteUri target) {
+        shareStatsService.recordDownload(shareName);
+        shareStatsService.recordFileDownload(shareName, item.getId());
+        return ServerResponse.status(HttpStatus.FOUND)
+            .location(target.uri())
+            .header(HttpHeaders.CACHE_CONTROL, "no-store")
+            .build();
     }
 
     private Mono<ServerResponse> downloadZip(String shareName, ShareLink link,
@@ -198,7 +229,8 @@ public class SharePublicEndpoint implements CustomEndpoint {
         var zipName = sanitizeZipBaseName(link.getSpec().getTitle(), shareName) + ".zip";
         return Flux.fromIterable(items)
             .concatMap(item -> attachmentDownloadService.resolve(item)
-                .map(uri -> new ShareZipStreamService.ResolvedItem(item.getPath(), uri)))
+                .map(target -> new ShareZipStreamService.ResolvedItem(
+                    item.getPath(), target)))
             .collectList()
             .flatMap(resolved -> {
                 // 槽位在 zipFlux 创建时获取、流结束/取消时释放
