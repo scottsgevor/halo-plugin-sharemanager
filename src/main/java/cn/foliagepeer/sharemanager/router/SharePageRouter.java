@@ -90,9 +90,6 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
                 model.put("error", false);
                 var expiresAt = link.getSpec().getExpiresAt();
                 model.put("expiresAt", expiresAt == null ? null : expiresAt.toString());
-                // 仅解锁态嵌入提取码明文，供分享页「复制分享链接」带出完整信息
-                model.put("password", unlocked && hasPassword
-                    ? shareLinkService.decryptPasswordForAdmin(link) : null);
                 return brandingResolver.resolve()
                     .map(branding -> withBranding(model, branding,
                         link.getSpec().getTitle()))

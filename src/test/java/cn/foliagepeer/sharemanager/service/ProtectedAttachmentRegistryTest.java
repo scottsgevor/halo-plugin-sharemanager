@@ -9,11 +9,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Constant;
 import run.halo.app.extension.Metadata;
@@ -40,6 +43,50 @@ class ProtectedAttachmentRegistryTest {
 
         fresh.commitSnapshot(fresh.beginRebuild());
         assertFalse(fresh.isProtected("upload/anything.png"));
+    }
+
+    @Test
+    void notReadyBeyondWindowFailsOpen() {
+        var fresh = new ProtectedAttachmentRegistry(settings);
+        fresh.markStarted(Instant.now().minusSeconds(31));
+
+        assertFalse(fresh.isProtected("upload/anything.png"));
+    }
+
+    @Test
+    void failOpenWarnsOnlyOnce() {
+        var fresh = new ProtectedAttachmentRegistry(settings);
+        fresh.markStarted(Instant.now().minusSeconds(31));
+
+        assertFalse(fresh.isProtected("upload/a.png"));
+        assertFalse(fresh.isProtected("upload/b.png"));
+
+        var warned = (AtomicBoolean) ReflectionTestUtils.getField(fresh, "failOpenWarned");
+        assertEquals(Boolean.TRUE, warned.get());
+    }
+
+    @Test
+    void commitSnapshotResetsWarnFlag() {
+        var fresh = new ProtectedAttachmentRegistry(settings);
+        fresh.markStarted(Instant.now().minusSeconds(31));
+        assertFalse(fresh.isProtected("upload/a.png"));
+
+        fresh.commitSnapshot(fresh.beginRebuild());
+
+        var warned = (AtomicBoolean) ReflectionTestUtils.getField(fresh, "failOpenWarned");
+        assertEquals(Boolean.FALSE, warned.get());
+        assertFalse(fresh.isProtected("upload/unknown.png"));
+    }
+
+    @Test
+    void clearKeepsReadyState() {
+        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.UPLOADED, "s1");
+
+        registry.clear();
+
+        // ready 保持为 true：空快照应放行，而不是回到 fail-closed
+        assertFalse(registry.isProtected("upload/a.png"));
+        assertEquals(0, registry.size());
     }
 
     @Test

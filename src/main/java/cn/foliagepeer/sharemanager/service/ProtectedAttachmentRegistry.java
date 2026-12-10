@@ -2,6 +2,8 @@ package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
@@ -32,6 +34,9 @@ public class ProtectedAttachmentRegistry {
 
     private static final String UPLOAD_PREFIX = "/upload/";
 
+    /** fail-closed 窗口：启动后该时长内未就绪仍按受保护处理，超出后转 fail-open 并告警。 */
+    private static final Duration FAIL_CLOSED_WINDOW = Duration.ofSeconds(30);
+
     private final ShareSettingsService shareSettingsService;
 
     private record Snapshot(Map<String, ProtectedEntry> byPath,
@@ -45,6 +50,12 @@ public class ProtectedAttachmentRegistry {
 
     /** 首个快照提交前 fail-closed：宁可不放行也不泄露受保护直链。 */
     private volatile boolean ready = false;
+
+    /** 启动时刻，fail-closed 窗口自此起算；markStarted 时重置。 */
+    private volatile Instant startedAt = Instant.now();
+
+    /** 超时 fail-open 告警只输出一次。 */
+    private final AtomicBoolean failOpenWarned = new AtomicBoolean(false);
 
     private final AtomicBoolean rebuilding = new AtomicBoolean(false);
 
@@ -159,10 +170,28 @@ public class ProtectedAttachmentRegistry {
         }
     }
 
+    /** 标记插件启动时刻，fail-closed 窗口自此起算，并重置超时告警标志。 */
+    public void markStarted() {
+        markStarted(Instant.now());
+    }
+
+    void markStarted(Instant instant) {
+        this.startedAt = instant == null ? Instant.now() : instant;
+        failOpenWarned.set(false);
+    }
+
     public boolean isProtected(String normalizedPath) {
         if (!ready) {
-            // 索引尚未就绪（冷启动/重建失败后未提交过快照）：一律按受保护处理
-            return true;
+            if (Instant.now().isBefore(startedAt.plus(FAIL_CLOSED_WINDOW))) {
+                // 启动窗口内：宁可不放行也不泄露受保护直链
+                return true;
+            }
+            // 超出窗口仍未就绪：转 fail-open，避免全站 /upload/** 长期不可访问
+            if (failOpenWarned.compareAndSet(false, true)) {
+                log.error("受保护附件索引 {} 内未就绪，已转为 fail-open（/upload/** 不再拦截）。"
+                    + "请检查插件日志中的索引重建失败原因并重启插件。", FAIL_CLOSED_WINDOW);
+            }
+            return false;
         }
         var entry = normalizedPath == null ? null : snapshot.byPath().get(normalizedPath);
         if (entry == null) {
@@ -213,6 +242,7 @@ public class ProtectedAttachmentRegistry {
                 }
             }
             ready = true;
+            failOpenWarned.set(false);
             rebuilding.set(false);
         }
     }
@@ -225,10 +255,13 @@ public class ProtectedAttachmentRegistry {
         }
     }
 
+    /**
+     * 清空索引内容但保持就绪状态：插件停用/热重载期间空快照全部放行，
+     * 避免 stop → start 窗口因 ready=false 误伤全站 /upload/**。
+     */
     public void clear() {
         synchronized (lock) {
             snapshot = Snapshot.empty();
-            ready = false;
             replayQueue.clear();
             rebuilding.set(false);
         }

@@ -225,7 +225,7 @@
   </style>
 </head>
 <body th:class="${error} ? 'error-page' : (${unlocked} ? 'unlocked' : 'locked')"
-      th:attr="data-slug=${slug},data-title=${shareTitle},data-expires=${expiresAt},data-has-password=${hasPassword},data-password=${password},data-token=${token},data-api=${apiBase}">
+      th:attr="data-slug=${slug},data-title=${shareTitle},data-token=${token},data-api=${apiBase}">
 <main class="wrap">
   <section class="card error" th:if="${error}">
     <div class="icon">!</div>
@@ -286,13 +286,9 @@
   var body = document.body;
   var slug = body.getAttribute('data-slug') || '';
   var shareTitle = body.getAttribute('data-title') || '';
-  var shareExpiresAt = body.getAttribute('data-expires') || '';
-  var hasPassword = body.getAttribute('data-has-password') === 'true';
   var apiBase = body.getAttribute('data-api') || '';
   var storageKey = 'sharemanager-token-' + slug;
-  var passwordKey = 'sharemanager-password-' + slug;
   var token = body.getAttribute('data-token') || '';
-  var initialPassword = body.getAttribute('data-password') || '';
 
   // 站点 Logo 加载失败时移除，避免破图占位（须在提前 return 之前绑定）。
   // <img> 位于脚本之前，绑定监听前可能已结束加载，先检查完成态。
@@ -303,11 +299,6 @@
     }
     img.addEventListener('error', function () { img.remove(); });
   });
-
-  // 解锁态渲染时服务端已附带提取码：存入 sessionStorage，供刷新/复制使用
-  if (initialPassword) {
-    try { sessionStorage.setItem(passwordKey, initialPassword); } catch (e) { /* ignore */ }
-  }
 
   function stripTokenFromUrl() {
     if (!location.search) return;
@@ -506,7 +497,6 @@
   function lockView() {
     token = '';
     try { sessionStorage.removeItem(storageKey); } catch (e) { /* ignore */ }
-    try { sessionStorage.removeItem(passwordKey); } catch (e) { /* ignore */ }
     body.classList.remove('unlocked');
     body.classList.add('locked');
     body.removeAttribute('data-token');
@@ -721,7 +711,6 @@
           return;
         }
         var result = await resp.json();
-        try { sessionStorage.setItem(passwordKey, password); } catch (e) { /* ignore */ }
         unlockView(result.token || '');
         try {
           await loadAndRender(result.token || '');
@@ -758,28 +747,9 @@
     searchEl.addEventListener('input', renderFiltered);
   }
 
-  // 与 ui/src/utils.ts 的 formatShareCopyText 保持完全一致的复制格式，改动时需同步
-  function expiryText(iso) {
-    if (!iso) return '永久有效';
-    var date = new Date(iso);
-    if (isNaN(date.getTime())) return '永久有效';
-    if (date.getTime() <= Date.now()) return '已过期';
-    return date.toLocaleString('zh-CN', { hour12: false });
-  }
-
-  function formatShareCopyText(url) {
-    var password = '';
-    try { password = sessionStorage.getItem(passwordKey) || ''; } catch (e) { /* ignore */ }
-    return [
-      '链接：' + url,
-      '分享标题：' + shareTitle,
-      '有效期限：' + expiryText(shareExpiresAt),
-      '提取码：' + (hasPassword ? (password || '****') : '无')
-    ].join('\n');
-  }
-
   async function copyCleanShareUrl() {
-    var text = formatShareCopyText(location.origin + location.pathname);
+    // 仅复制分享页 URL：不拼接提取码，也不携带 token
+    var text = location.origin + location.pathname;
     var ok = false;
     try {
       if (navigator.clipboard && window.isSecureContext) {
