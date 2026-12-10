@@ -147,7 +147,7 @@ class ShareLinkServiceTest {
         when(client.update(any(ShareLink.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         when(attachmentUploadService.shouldDelete()).thenReturn(false);
-        when(attachmentUploadService.retainAttachment("att-5")).thenReturn(Mono.empty());
+        when(attachmentUploadService.retainAttachment("att-5")).thenReturn(Mono.just(true));
         when(statsService.deleteFileStat("share0023", "item0005"))
             .thenReturn(Mono.empty());
 
@@ -155,6 +155,79 @@ class ShareLinkServiceTest {
 
         verify(attachmentUploadService).retainAttachment("att-5");
         verify(attachmentUploadService, never()).deleteAttachment("att-5");
+        verify(protectedAttachmentRegistry).unprotect("att-5", "share0023");
+    }
+
+    @Test
+    void removeItemKeepsProtectionWhenRetainFails() {
+        var link = sampleLink("share0024");
+        link.getSpec().setItems(new java.util.ArrayList<>(
+            List.of(uploadedItem("item0006", "att-6"))));
+        when(client.fetch(ShareLink.class, "share0024")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(attachmentUploadService.shouldDelete()).thenReturn(false);
+        when(attachmentUploadService.retainAttachment("att-6")).thenReturn(Mono.just(false));
+        when(statsService.deleteFileStat("share0024", "item0006"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0024", "item0006").block();
+
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
+    }
+
+    @Test
+    void removeItemKeepsProtectionWhenDeleteFails() {
+        var link = sampleLink("share0025");
+        link.getSpec().setItems(new java.util.ArrayList<>(
+            List.of(uploadedItem("item0007", "att-7"))));
+        when(client.fetch(ShareLink.class, "share0025")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(attachmentUploadService.shouldDelete()).thenReturn(true);
+        when(attachmentUploadService.deleteAttachment("att-7")).thenReturn(Mono.just(false));
+        when(statsService.deleteFileStat("share0025", "item0007"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0025", "item0007").block();
+
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
+    }
+
+    @Test
+    void removeItemUnprotectsAfterSuccessfulDelete() {
+        var link = sampleLink("share0026");
+        link.getSpec().setItems(new java.util.ArrayList<>(
+            List.of(uploadedItem("item0008", "att-8"))));
+        when(client.fetch(ShareLink.class, "share0026")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(attachmentUploadService.shouldDelete()).thenReturn(true);
+        when(attachmentUploadService.deleteAttachment("att-8")).thenReturn(Mono.just(true));
+        when(statsService.deleteFileStat("share0026", "item0008"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0026", "item0008").block();
+
+        verify(protectedAttachmentRegistry).unprotect("att-8", "share0026");
+    }
+
+    @Test
+    void removeItemUnprotectsImportedReferenceImmediately() {
+        var link = sampleLink("share0027");
+        var item = importedItem("item0009", "att-9");
+        link.getSpec().setItems(new java.util.ArrayList<>(List.of(item)));
+        when(client.fetch(ShareLink.class, "share0027")).thenReturn(Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(statsService.deleteFileStat("share0027", "item0009"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0027", "item0009").block();
+
+        verify(protectedAttachmentRegistry).unprotect("att-9", "share0027");
+        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+        verify(attachmentUploadService, never()).retainAttachment(anyString());
     }
 
     @Test
@@ -276,6 +349,13 @@ class ShareLinkServiceTest {
         var plain = tokenService.decryptPassword(updated.getSpec().getPasswordEnc());
         assertEquals(tokenService.fingerprint(plain),
             updated.getSpec().getPasswordFingerprint());
+    }
+
+    private ShareLink.Item importedItem(String id, String attachmentName) {
+        var item = uploadedItem(id, attachmentName);
+        item.setSourceType(ShareLink.SourceType.ATTACHMENT);
+        item.setSourceName(attachmentName);
+        return item;
     }
 
     private ShareLink.Item uploadedItem(String id, String attachmentName) {

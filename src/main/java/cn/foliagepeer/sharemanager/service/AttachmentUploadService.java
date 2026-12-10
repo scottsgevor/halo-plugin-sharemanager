@@ -235,8 +235,8 @@ public class AttachmentUploadService {
         var failed = new AtomicInteger();
         return attachmentsOfShare(shareName)
             .concatMap(attachment -> releaseFromGroup(attachment)
-                .doOnNext(released -> protectedAttachmentRegistry.unprotectAll(
-                    released.getMetadata().getName()))
+                .doOnNext(released -> protectedAttachmentRegistry.unprotect(
+                    released.getMetadata().getName(), shareName))
                 .doOnError(e -> failed.incrementAndGet())
                 .onErrorResume(e -> {
                     log.warn("保留附件失败: {}", attachment.getMetadata().getName(), e);
@@ -257,20 +257,23 @@ public class AttachmentUploadService {
             });
     }
 
-    /** 保留单个附件：解除分组、移除分享 label 并打保留标记。 */
-    public Mono<Void> retainAttachment(String attachmentName) {
+    /**
+     * 保留单个附件：解除分组、移除分享 label 并打保留标记。
+     *
+     * @return true 表示成功解除分组或附件已不存在；false 表示失败（调用方据此决定是否移出保护索引）
+     */
+    public Mono<Boolean> retainAttachment(String attachmentName) {
         if (!StringUtils.hasText(attachmentName)) {
-            return Mono.empty();
+            return Mono.just(false);
         }
         return client.fetch(Attachment.class, attachmentName)
             .flatMap(this::releaseFromGroup)
-            .doOnNext(released -> protectedAttachmentRegistry.unprotectAll(
-                released.getMetadata().getName()))
+            .map(released -> true)
+            .defaultIfEmpty(true)
             .onErrorResume(e -> {
                 log.warn("保留附件失败: {}", attachmentName, e);
-                return Mono.empty();
-            })
-            .then();
+                return Mono.just(false);
+            });
     }
 
     private Mono<Attachment> releaseFromGroup(Attachment attachment) {

@@ -159,20 +159,6 @@ public class ProtectedAttachmentRegistry {
         }
     }
 
-    public void unprotectAll(String attachmentName) {
-        if (attachmentName == null) {
-            return;
-        }
-        synchronized (lock) {
-            var path = snapshot.pathByAttachmentName().get(attachmentName);
-            if (path == null) {
-                return;
-            }
-            snapshot.byPath().remove(path);
-            snapshot.pathByAttachmentName().remove(attachmentName);
-        }
-    }
-
     public boolean isProtected(String normalizedPath) {
         if (!ready) {
             // 索引尚未就绪（冷启动/重建失败后未提交过快照）：一律按受保护处理
@@ -250,6 +236,11 @@ public class ProtectedAttachmentRegistry {
 
     public int size() {
         return snapshot.byPath().size();
+    }
+
+    /** 供同包测试断言索引条目（不对外暴露）。 */
+    ProtectedEntry entry(String normalizedPath) {
+        return normalizedPath == null ? null : snapshot.byPath().get(normalizedPath);
     }
 
     private static void applyProtect(Map<String, ProtectedEntry> byPath,
