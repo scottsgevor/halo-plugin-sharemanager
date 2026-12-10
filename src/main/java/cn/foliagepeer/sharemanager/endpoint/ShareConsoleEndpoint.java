@@ -6,6 +6,7 @@ import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.model.ShareStat;
 import cn.foliagepeer.sharemanager.service.AttachmentUploadService;
+import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import cn.foliagepeer.sharemanager.service.ShareFileStorage;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
@@ -57,6 +58,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private final ShareSettingsService shareSettingsService;
 
     private final ReactiveExtensionClient client;
+
+    private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -347,6 +350,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                             attachmentName)
                         .switchIfEmpty(Mono.error(new ResponseStatusException(
                             HttpStatus.BAD_REQUEST, "附件不存在: " + attachmentName)))
+                        .doOnNext(attachment -> protectedAttachmentRegistry.protect(
+                            attachment, ShareLink.SourceType.ATTACHMENT, name))
                         .map(attachment -> toImportedItem(attachmentName, attachment)))
                     .collectList();
             })

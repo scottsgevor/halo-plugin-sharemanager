@@ -69,6 +69,9 @@ public class ShareSettingsService {
     private final AtomicReference<List<ClientIpResolver.Cidr>> trustedProxies =
         new AtomicReference<>(List.of());
 
+    private final AtomicReference<Boolean> protectImportedAttachments =
+        new AtomicReference<>(false);
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -76,7 +79,8 @@ public class ShareSettingsService {
     }
 
     public record BasicSettings(String sharePrefix, String attachmentPolicyName,
-                                Boolean deleteShareAttachments, String trustedProxyCidrs) {
+                                Boolean deleteShareAttachments, String trustedProxyCidrs,
+                                Boolean protectImportedAttachments) {
     }
 
     private static final int MAX_TRUSTED_PROXIES = 16;
@@ -131,6 +135,8 @@ public class ShareSettingsService {
             || settings.deleteShareAttachments());
         trustedProxies.set(parseTrustedProxies(
             settings == null ? null : settings.trustedProxyCidrs()));
+        protectImportedAttachments.set(settings != null
+            && Boolean.TRUE.equals(settings.protectImportedAttachments()));
     }
 
     private static List<ClientIpResolver.Cidr> parseTrustedProxies(String raw) {
@@ -180,6 +186,10 @@ public class ShareSettingsService {
 
     public List<ClientIpResolver.Cidr> trustedProxies() {
         return trustedProxies.get();
+    }
+
+    public boolean shouldProtectImportedAttachments() {
+        return Boolean.TRUE.equals(protectImportedAttachments.get());
     }
 
     /**

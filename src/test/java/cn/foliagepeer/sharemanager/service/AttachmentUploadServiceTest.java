@@ -49,6 +49,8 @@ class AttachmentUploadServiceTest {
 
     private ShareSettingsService settingsService;
 
+    private ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
     private AttachmentUploadService service;
 
     @BeforeEach
@@ -56,7 +58,9 @@ class AttachmentUploadServiceTest {
         attachmentService = mock(AttachmentService.class);
         client = mock(ReactiveExtensionClient.class);
         settingsService = mock(ShareSettingsService.class);
-        service = new AttachmentUploadService(attachmentService, client, settingsService);
+        protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
+        service = new AttachmentUploadService(attachmentService, client, settingsService,
+            protectedAttachmentRegistry);
     }
 
     @Test
@@ -90,6 +94,8 @@ class AttachmentUploadServiceTest {
         assertEquals("a.txt", attachment.getSpec().getDisplayName());
         assertEquals("share001", attachment.getMetadata().getLabels()
             .get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT));
+        verify(protectedAttachmentRegistry).protect(eq(attachment),
+            eq(ShareLink.SourceType.UPLOADED), eq("share001"));
     }
 
     @Test

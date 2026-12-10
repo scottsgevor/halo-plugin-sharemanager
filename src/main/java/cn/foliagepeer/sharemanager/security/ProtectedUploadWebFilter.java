@@ -1,0 +1,77 @@
+package cn.foliagepeer.sharemanager.security;
+
+import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.context.ReactiveSecurityContextHolder;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.WebFilter;
+import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Mono;
+import run.halo.app.security.AfterSecurityWebFilter;
+
+/**
+ * 拦截受保护分享附件在 /upload/** 下的静态直链访问。
+ *
+ * <p>实现 {@link AfterSecurityWebFilter}（认证后执行）：管理员按角色放行，
+ * 访客一律 403；ShareToken 不参与判定，保证提取码/过期/停用的即时可撤销性。
+ * 非受保护路径与 /upload/ 之外的请求零 I/O 放行。
+ */
+@Component
+@RequiredArgsConstructor
+public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
+
+    private static final String ROLE_SUPER = "super-role";
+    private static final String ROLE_VIEW_ATTACHMENTS = "role-template-view-attachments";
+    private static final String ROLE_MANAGE_ATTACHMENTS = "role-template-manage-attachments";
+
+    private final ProtectedAttachmentRegistry registry;
+
+    @Override
+    public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        var rawPath = exchange.getRequest().getURI().getRawPath();
+        if (rawPath == null || !rawPath.startsWith("/upload/")) {
+            return chain.filter(exchange);
+        }
+        var key = ProtectedAttachmentRegistry.normalizeUploadPath(rawPath);
+        if (key == null) {
+            return reject(exchange);
+        }
+        if (!registry.isProtected(key)) {
+            return chain.filter(exchange);
+        }
+        return isAttachmentAdmin()
+            .flatMap(allowed -> allowed ? chain.filter(exchange) : reject(exchange));
+    }
+
+    private static Mono<Boolean> isAttachmentAdmin() {
+        return ReactiveSecurityContextHolder.getContext()
+            .map(SecurityContext::getAuthentication)
+            .filter(Authentication::isAuthenticated)
+            .map(auth -> auth.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .anyMatch(ProtectedUploadWebFilter::isAttachmentAdminRole))
+            .defaultIfEmpty(false);
+    }
+
+    static boolean isAttachmentAdminRole(String authority) {
+        if (authority == null) {
+            return false;
+        }
+        var role = authority.startsWith("ROLE_") ? authority.substring("ROLE_".length())
+            : authority;
+        return ROLE_SUPER.equals(role) || ROLE_VIEW_ATTACHMENTS.equals(role)
+            || ROLE_MANAGE_ATTACHMENTS.equals(role);
+    }
+
+    private static Mono<Void> reject(ServerWebExchange exchange) {
+        var response = exchange.getResponse();
+        response.setStatusCode(HttpStatus.FORBIDDEN);
+        response.getHeaders().setCacheControl("no-store");
+        return response.setComplete();
+    }
+}

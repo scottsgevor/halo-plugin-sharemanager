@@ -66,7 +66,8 @@ class ShareConsoleEndpointTest {
             attachmentUploadService,
             mock(ShareZipService.class),
             shareSettingsService,
-            client);
+            client,
+            mock(cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry.class));
         when(shareSettingsService.current()).thenReturn(
             new ShareSettingsService.PrefixState("share", null, "share", true));
     }

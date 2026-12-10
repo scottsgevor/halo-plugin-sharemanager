@@ -47,16 +47,20 @@ public class ShareLinkService {
 
     private final AttachmentUploadService attachmentUploadService;
 
+    private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
     private final Semaphore slugLock = new Semaphore(1);
 
     public ShareLinkService(ReactiveExtensionClient client,
         ShareTokenService tokenService,
         ShareStatsService statsService,
-        AttachmentUploadService attachmentUploadService) {
+        AttachmentUploadService attachmentUploadService,
+        ProtectedAttachmentRegistry protectedAttachmentRegistry) {
         this.client = client;
         this.tokenService = tokenService;
         this.statsService = statsService;
         this.attachmentUploadService = attachmentUploadService;
+        this.protectedAttachmentRegistry = protectedAttachmentRegistry;
     }
 
     public record CreateRequest(String title, String description, Boolean passwordEnabled,
@@ -220,7 +224,14 @@ public class ShareLinkService {
                 if (item.getSourceType() == ShareLink.SourceType.UPLOADED
                     && item.getAttachmentName() != null) {
                     return attachmentUploadService
-                        .deleteAttachment(item.getAttachmentName()).then();
+                        .deleteAttachment(item.getAttachmentName())
+                        .doOnNext(deleted -> {
+                            if (Boolean.TRUE.equals(deleted)) {
+                                protectedAttachmentRegistry.unprotect(
+                                    item.getAttachmentName(), shareName);
+                            }
+                        })
+                        .then();
                 }
                 return Mono.empty();
             })
@@ -256,6 +267,10 @@ public class ShareLinkService {
     }
 
     private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
+        if (item.getAttachmentName() != null) {
+            // 引用计数：仅移除该分享的引用，多分享共享同一附件时仍保持保护
+            protectedAttachmentRegistry.unprotect(item.getAttachmentName(), shareName);
+        }
         if (item.getSourceType() == ShareLink.SourceType.UPLOADED
             && item.getAttachmentName() != null) {
             return attachmentUploadService.shouldDelete()
@@ -271,6 +286,8 @@ public class ShareLinkService {
                 .then(Mono.defer(() -> attachmentUploadService.shouldDelete()
                     ? attachmentUploadService.deleteShareAttachmentsAndGroup(name)
                     : attachmentUploadService.retainShareAttachmentsAndDeleteGroup(name)))
+                .then(Mono.fromRunnable(() -> protectedAttachmentRegistry
+                    .unprotectShare(name)))
                 .then(statsService.deleteStats(name)));
     }
 
