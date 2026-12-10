@@ -171,7 +171,7 @@
       .card { padding: 22px; }
       h1 { font-size: 20px; }
     }
-    input[type="text"]:focus-visible,
+    input:focus-visible,
     .search:focus-visible {
       outline: 2px solid var(--primary);
       outline-offset: 1px;
@@ -183,6 +183,11 @@
       outline: 2px solid var(--primary);
       outline-offset: 2px;
       border-radius: 4px;
+    }
+    summary:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: -2px;
+      border-radius: 6px;
     }
     @media (prefers-color-scheme: dark) {
       :root {
