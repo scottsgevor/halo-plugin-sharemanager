@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
-import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Constant;
 import run.halo.app.extension.Metadata;
@@ -95,7 +94,8 @@ class ProtectedAttachmentIndexerTest {
             .thenReturn(Flux.empty());
         registry.protect("old", "upload/old.png", ShareLink.SourceType.UPLOADED, "s1");
 
-        indexer.rebuild().subscribeOn(Schedulers.boundedElastic()).subscribe();
+        // 同步订阅：beginRebuild 立即执行，扫描挂在 sink 上，避免调度竞态
+        indexer.rebuild().subscribe();
 
         // 扫描未完成时旧索引仍生效
         assertTrue(registry.isProtected("upload/old.png"));
