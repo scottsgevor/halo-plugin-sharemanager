@@ -26,6 +26,18 @@ class ProtectedAttachmentRegistryTest {
     void setUp() {
         settings = mock(ShareSettingsService.class);
         registry = new ProtectedAttachmentRegistry(settings);
+        // 快照就绪后 isProtected 才按索引判定（就绪前 fail-closed）
+        registry.commitSnapshot(registry.beginRebuild());
+    }
+
+    @Test
+    void notReadyFailsClosed() {
+        var fresh = new ProtectedAttachmentRegistry(settings);
+
+        assertTrue(fresh.isProtected("upload/anything.png"));
+
+        fresh.commitSnapshot(fresh.beginRebuild());
+        assertFalse(fresh.isProtected("upload/anything.png"));
     }
 
     @Test

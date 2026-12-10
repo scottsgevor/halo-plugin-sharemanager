@@ -43,6 +43,9 @@ public class ProtectedAttachmentRegistry {
 
     private volatile Snapshot snapshot = Snapshot.empty();
 
+    /** 首个快照提交前 fail-closed：宁可不放行也不泄露受保护直链。 */
+    private volatile boolean ready = false;
+
     private final AtomicBoolean rebuilding = new AtomicBoolean(false);
 
     private final Queue<Mutation> replayQueue = new ConcurrentLinkedQueue<>();
@@ -171,6 +174,10 @@ public class ProtectedAttachmentRegistry {
     }
 
     public boolean isProtected(String normalizedPath) {
+        if (!ready) {
+            // 索引尚未就绪（冷启动/重建失败后未提交过快照）：一律按受保护处理
+            return true;
+        }
         var entry = normalizedPath == null ? null : snapshot.byPath().get(normalizedPath);
         if (entry == null) {
             return false;
@@ -219,6 +226,7 @@ public class ProtectedAttachmentRegistry {
                         mutation);
                 }
             }
+            ready = true;
             rebuilding.set(false);
         }
     }
@@ -234,6 +242,7 @@ public class ProtectedAttachmentRegistry {
     public void clear() {
         synchronized (lock) {
             snapshot = Snapshot.empty();
+            ready = false;
             replayQueue.clear();
             rebuilding.set(false);
         }
