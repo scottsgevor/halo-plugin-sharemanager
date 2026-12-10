@@ -372,6 +372,26 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapUpdatesProtectionImmediatelyWithoutFetcher() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        assertFalse(service.shouldProtectImportedAttachments());
+
+        var configMap = new ConfigMap();
+        var metadata = new Metadata();
+        metadata.setName("sharemanager-config");
+        configMap.setMetadata(metadata);
+        configMap.setData(new HashMap<>(Map.of("basic",
+            "{\"sharePrefix\":\"share\",\"protectImportedAttachments\":true}")));
+
+        service.applyConfigMap(configMap);
+
+        assertTrue(service.shouldProtectImportedAttachments());
+        verify(fetcher, never()).fetch(anyString(), any());
+    }
+
+    @Test
     void protectImportedAttachmentsDefaultsToFalseAndReadsSetting() {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var service = new ShareSettingsService(fetcher,

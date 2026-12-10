@@ -168,6 +168,24 @@ public class ShareSettingsService {
         refresh().subscribe();
     }
 
+    /**
+     * 直接按插件 ConfigMap 内容刷新内存缓存（不经过 settingFetcher 缓存）。
+     * 供 ConfigMap 变更监听调用，保证后台保存设置后无需访问分享页即可即时生效。
+     */
+    public void applyConfigMap(ConfigMap configMap) {
+        BasicSettings settings = null;
+        var data = configMap == null ? null : configMap.getData();
+        var basic = data == null ? null : data.get("basic");
+        if (StringUtils.hasText(basic)) {
+            try {
+                settings = MAPPER.readValue(basic, BasicSettings.class);
+            } catch (JacksonException e) {
+                log.warn("解析插件设置 basic 组失败，沿用当前值", e);
+            }
+        }
+        applySettings(settings);
+    }
+
     public PrefixState current() {
         return state.get();
     }
