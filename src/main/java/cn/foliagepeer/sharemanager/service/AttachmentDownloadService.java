@@ -136,7 +136,7 @@ public class AttachmentDownloadService {
     private Mono<DownloadTarget> remoteTarget(Attachment attachment) {
         return attachmentService.getSharedURL(attachment, SHARE_URL_TTL)
             .switchIfEmpty(Mono.defer(() -> attachmentService.getPermalink(attachment)))
-            .map(DownloadTarget.RemoteUri::new)
+            .map(uri -> (DownloadTarget) new DownloadTarget.RemoteUri(uri))
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件已丢失")));
     }
