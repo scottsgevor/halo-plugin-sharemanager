@@ -14,6 +14,7 @@ import java.net.URI;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
@@ -121,7 +122,7 @@ class ProtectedUploadWebFilterTest {
 
     private static MockServerWebExchange exchange(String path) {
         return MockServerWebExchange.from(
-            MockServerHttpRequest.get(URI.create(path)).build());
+            MockServerHttpRequest.method(HttpMethod.GET, URI.create(path)).build());
     }
 
     private static SecurityContextImpl context(String authority) {
