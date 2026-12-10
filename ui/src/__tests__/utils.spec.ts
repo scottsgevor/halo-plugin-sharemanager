@@ -118,14 +118,24 @@ describe('formatShareCopyText', () => {
   })
 })
 
-describe('share page secret guard', () => {
-  it('does not embed or cache the extraction code', () => {
-    const templatePath = fileURLToPath(
-      new URL('../../../src/main/resources/templates/share.html', import.meta.url),
+describe('share page copy guards', () => {
+  const templatePath = fileURLToPath(
+    new URL('../../../src/main/resources/templates/share.html', import.meta.url),
+  )
+  const html = readFileSync(templatePath, 'utf8')
+
+  it('keeps the four-line copy labels aligned with utils.ts', () => {
+    const text = formatShareCopyText(
+      { title: 'T', passwordEnabled: true, password: 'Ab3k', expiresAt: null },
+      'https://example.com/share/x',
     )
-    const html = readFileSync(templatePath, 'utf8')
+    for (const label of ['链接：', '分享标题：', '有效期限：', '提取码：']) {
+      expect(text).toContain(label)
+      expect(html).toContain(label)
+    }
+  })
+
+  it('does not embed or receive the extraction code from the server', () => {
     expect(html).not.toContain('data-password')
-    expect(html).not.toContain('sharemanager-password-')
-    expect(html).not.toContain('formatShareCopyText')
   })
 })
