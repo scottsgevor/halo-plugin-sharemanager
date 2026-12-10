@@ -16,6 +16,9 @@ import run.halo.app.extension.ReactiveExtensionClient;
 
 /**
  * 全量重建受保护附件索引：UPLOADED 按分享 label 扫描，ATTACHMENT 遍历 ShareLink 引用。
+ *
+ * <p>构建期间写入独立快照，完成后一次原子替换；重建期间的实时变更在提交后重放。
+ * 重建失败或被取消时保留旧索引，不会产生保护空窗。
  */
 @Slf4j
 @Component
@@ -27,13 +30,22 @@ public class ProtectedAttachmentIndexer {
     private final ProtectedAttachmentRegistry registry;
 
     public Mono<Long> rebuild() {
-        return Mono.fromRunnable(registry::clear)
-            .then(indexUploaded())
-            .flatMap(uploaded -> indexImported().map(imported -> uploaded + imported))
-            .doOnNext(total -> log.info("受保护附件索引重建完成：{} 个引用", total));
+        return Mono.fromCallable(registry::beginRebuild)
+            .flatMap(builder -> builder == null ? Mono.empty()
+                : indexUploaded(builder)
+                    .flatMap(uploaded -> indexImported(builder)
+                        .map(imported -> uploaded + imported))
+                    .doOnNext(total -> log.info("受保护附件索引重建完成：{} 个引用", total))
+                    .doOnSuccess(total -> registry.commitSnapshot(builder))
+                    .doOnError(e -> {
+                        log.warn("受保护附件索引重建失败，保留旧索引", e);
+                        registry.abortRebuild();
+                    })
+                    // 仅拿到 builder 的这次重建负责 abort；防重入跳过的分支不触碰状态
+                    .doOnCancel(registry::abortRebuild));
     }
 
-    private Mono<Long> indexUploaded() {
+    private Mono<Long> indexUploaded(ProtectedAttachmentRegistry.SnapshotBuilder builder) {
         var options = ListOptions.builder()
             .labelSelector()
             .exists(ShareManagerConstants.LABEL_SHARE_ATTACHMENT)
@@ -45,12 +57,12 @@ public class ProtectedAttachmentIndexer {
                     : attachment.getMetadata().getLabels();
                 var shareName = labels == null ? null
                     : labels.get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT);
-                registry.protect(attachment, ShareLink.SourceType.UPLOADED, shareName);
+                builder.protect(attachment, ShareLink.SourceType.UPLOADED, shareName);
             })
             .count();
     }
 
-    private Mono<Long> indexImported() {
+    private Mono<Long> indexImported(ProtectedAttachmentRegistry.SnapshotBuilder builder) {
         return client.listAll(ShareLink.class, new ListOptions(), Sort.unsorted())
             .concatMap(link -> {
                 var shareName = link.getMetadata().getName();
@@ -60,7 +72,7 @@ public class ProtectedAttachmentIndexer {
                     .filter(item -> item.getSourceType() == ShareLink.SourceType.ATTACHMENT
                         && StringUtils.hasText(item.getAttachmentName()))
                     .concatMap(item -> client.fetch(Attachment.class, item.getAttachmentName())
-                        .doOnNext(attachment -> registry.protect(attachment,
+                        .doOnNext(attachment -> builder.protect(attachment,
                             ShareLink.SourceType.ATTACHMENT, shareName))
                         .onErrorResume(e -> {
                             log.warn("重建索引时读取附件失败: {}", item.getAttachmentName(), e);
