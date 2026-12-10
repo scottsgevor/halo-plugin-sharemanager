@@ -11,6 +11,9 @@ import run.halo.app.extension.Watcher;
  *
  * <p>相比 {@code PluginConfigUpdatedEvent}（需等待设置 Reconciler 失效 fetcher 缓存），
  * 这里直接解析事件携带的 ConfigMap 内容，后台保存设置后无需访问分享页即可即时生效。
+ *
+ * <p>Halo v2.27.3 未提供 unwatch API，{@link #dispose()} 是注销监听唯一手段；插件热重载时
+ * Halo 的监听注册表可能累积 watcher 实例，但 dispose 后不会产生任何效果，不影响功能。
  */
 @Slf4j
 @RequiredArgsConstructor

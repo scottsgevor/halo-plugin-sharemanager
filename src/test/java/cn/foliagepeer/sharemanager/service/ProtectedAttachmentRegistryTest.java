@@ -76,6 +76,21 @@ class ProtectedAttachmentRegistryTest {
     }
 
     @Test
+    void normalizeRejectsMatrixParameter() {
+        assertNull(ProtectedAttachmentRegistry.normalizeUploadPath("/upload/a;b.png"));
+    }
+
+    @Test
+    void normalizeRejectsDoubleSlash() {
+        assertNull(ProtectedAttachmentRegistry.normalizeUploadPath("/upload//a.png"));
+    }
+
+    @Test
+    void normalizeRejectsEncodedDotDot() {
+        assertNull(ProtectedAttachmentRegistry.normalizeUploadPath("/upload/%2e%2e/x"));
+    }
+
+    @Test
     void uploadedAttachmentsAreAlwaysProtected() {
         registry.protect("att-1", "upload/u.png", ShareLink.SourceType.UPLOADED, "share1");
 

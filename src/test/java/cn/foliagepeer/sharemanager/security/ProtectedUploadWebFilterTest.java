@@ -112,6 +112,17 @@ class ProtectedUploadWebFilterTest {
     }
 
     @Test
+    void filterRejectsMalformedPathRegardlessOfProtection() {
+        var exchange = exchange("/upload/%2e%2e/secret.png");
+
+        filter.filter(exchange, chain).block();
+
+        assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
+        verify(registry, never()).isProtected(any());
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
     void roleCheckHandlesPrefixVariants() {
         assertTrue(ProtectedUploadWebFilter.isAttachmentAdminRole(
             "ROLE_role-template-view-attachments"));
