@@ -1,9 +1,13 @@
 package cn.foliagepeer.sharemanager.security;
 
 import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.server.PathContainer;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -13,6 +17,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
 import reactor.core.publisher.Mono;
+import run.halo.app.core.user.service.RoleService;
 import run.halo.app.security.AfterSecurityWebFilter;
 
 /**
@@ -30,7 +35,12 @@ public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
     private static final String ROLE_VIEW_ATTACHMENTS = "role-template-view-attachments";
     private static final String ROLE_MANAGE_ATTACHMENTS = "role-template-manage-attachments";
 
+    private static final Set<String> ALLOWED_ROLES = Set.of(
+        ROLE_SUPER, ROLE_VIEW_ATTACHMENTS, ROLE_MANAGE_ATTACHMENTS);
+
     private final ProtectedAttachmentRegistry registry;
+
+    private final RoleService roleService;
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
@@ -65,13 +75,32 @@ public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
         return false;
     }
 
-    private static Mono<Boolean> isAttachmentAdmin() {
+    private Mono<Boolean> isAttachmentAdmin() {
         return ReactiveSecurityContextHolder.getContext()
             .map(SecurityContext::getAuthentication)
             .filter(Authentication::isAuthenticated)
-            .map(auth -> auth.getAuthorities().stream()
-                .map(GrantedAuthority::getAuthority)
-                .anyMatch(ProtectedUploadWebFilter::isAttachmentAdminRole))
+            // 匿名令牌同样 isAuthenticated，显式排除以免匿名请求触发角色展开查询
+            .filter(auth -> !(auth instanceof AnonymousAuthenticationToken))
+            .flatMap(auth -> {
+                var roleNames = auth.getAuthorities().stream()
+                    .map(GrantedAuthority::getAuthority)
+                    .filter(Objects::nonNull)
+                    .map(authority -> authority.startsWith("ROLE_")
+                        ? authority.substring("ROLE_".length()) : authority)
+                    .collect(Collectors.toSet());
+                if (roleNames.isEmpty()) {
+                    return Mono.just(false);
+                }
+                // 快速路径：直接绑定的角色已命中，无需查询 RoleService
+                if (roleNames.stream().anyMatch(ProtectedUploadWebFilter::isAttachmentAdminRole)) {
+                    return Mono.just(true);
+                }
+                // 慢路径：展开角色依赖，覆盖自定义角色继承附件权限的情况
+                return roleService.listDependenciesFlux(roleNames)
+                    .map(role -> role.getMetadata().getName())
+                    .any(ALLOWED_ROLES::contains)
+                    .defaultIfEmpty(false);
+            })
             .defaultIfEmpty(false);
     }
 

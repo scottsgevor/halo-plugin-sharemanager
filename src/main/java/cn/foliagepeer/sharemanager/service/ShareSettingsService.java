@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -280,9 +281,11 @@ public class ShareSettingsService {
     }
 
     private static boolean isWriteConflict(Throwable e) {
+        if (e instanceof OptimisticLockingFailureException) {
+            return true;
+        }
         var simpleName = e.getClass().getSimpleName();
-        return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
-            || simpleName.contains("AlreadyExists");
+        return simpleName.contains("Conflict") || simpleName.contains("AlreadyExists");
     }
 
     private Mono<Void> writeBasicFields(Map<String, Object> fields) {

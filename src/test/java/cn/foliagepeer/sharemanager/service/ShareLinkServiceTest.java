@@ -23,6 +23,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
@@ -388,7 +389,7 @@ class ShareLinkServiceTest {
         return link;
     }
 
-    static class FakeOptimisticLockException extends RuntimeException {
+    static class FakeOptimisticLockException extends OptimisticLockingFailureException {
 
         FakeOptimisticLockException(String message) {
             super(message);
