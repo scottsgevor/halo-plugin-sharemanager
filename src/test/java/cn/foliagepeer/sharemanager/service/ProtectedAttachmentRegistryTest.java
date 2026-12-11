@@ -104,6 +104,27 @@ class ProtectedAttachmentRegistryTest {
     }
 
     @Test
+    void normalizesEncodedUploadPrefix() {
+        assertEquals("upload/a.png", ProtectedAttachmentRegistry.normalizeUploadPath(
+            "/%75pload/a.png"));
+        assertEquals("upload/a.png", ProtectedAttachmentRegistry.normalizeUploadPath(
+            "/uploa%64/a.png"));
+        assertEquals("upload/a.png", ProtectedAttachmentRegistry.normalizeUploadPath(
+            "/%75%70%6c%6f%61%64/a.png"));
+    }
+
+    @Test
+    void rejectsDoubleSlashUploadPath() {
+        assertNull(ProtectedAttachmentRegistry.normalizeUploadPath("//upload/x"));
+    }
+
+    @Test
+    void doubleEncodedDotDotDecodesOnlyOnce() {
+        assertEquals("upload/%2e%2e/x",
+            ProtectedAttachmentRegistry.normalizeUploadPath("/upload/%252e%252e/x"));
+    }
+
+    @Test
     void rejectsAbnormalPathsButKeepsNormalDots() {
         for (var path : List.of(
             "/upload/a%2fb.png",

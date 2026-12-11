@@ -3,6 +3,7 @@ package cn.foliagepeer.sharemanager.security;
 import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.server.PathContainer;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -19,7 +20,7 @@ import run.halo.app.security.AfterSecurityWebFilter;
  *
  * <p>实现 {@link AfterSecurityWebFilter}（认证后执行）：管理员按角色放行，
  * 访客一律 403；ShareToken 不参与判定，保证提取码/过期/停用的即时可撤销性。
- * 非受保护路径与 /upload/ 之外的请求零 I/O 放行。
+ * 非 /upload/** 请求按路由同口径（解码后的首个路径段）判定，零 I/O 放行。
  */
 @Component
 @RequiredArgsConstructor
@@ -33,10 +34,10 @@ public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
-        var rawPath = exchange.getRequest().getURI().getRawPath();
-        if (rawPath == null || !rawPath.startsWith("/upload/")) {
+        if (!isUploadRequest(exchange)) {
             return chain.filter(exchange);
         }
+        var rawPath = exchange.getRequest().getURI().getRawPath();
         var key = ProtectedAttachmentRegistry.normalizeUploadPath(rawPath);
         if (key == null) {
             return reject(exchange);
@@ -46,6 +47,22 @@ public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
         }
         return isAttachmentAdmin()
             .flatMap(allowed -> allowed ? chain.filter(exchange) : reject(exchange));
+    }
+
+    /**
+     * 与路由同口径判定请求是否落在 /upload/** 下：取首个路径段的解码值。
+     *
+     * <p>PathContainer 跳过空段，因此 {@code //upload/x} 的首段同样是 upload；
+     * 大小写敏感与 PathPattern 一致（{@code /Upload/x} 不会被路由命中，必须放行）。
+     */
+    private static boolean isUploadRequest(ServerWebExchange exchange) {
+        var path = exchange.getRequest().getPath().pathWithinApplication();
+        for (var element : path.elements()) {
+            if (element instanceof PathContainer.PathSegment segment) {
+                return "upload".equals(segment.valueToMatch());
+            }
+        }
+        return false;
     }
 
     private static Mono<Boolean> isAttachmentAdmin() {

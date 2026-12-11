@@ -101,6 +101,57 @@ class ProtectedUploadWebFilterTest {
     }
 
     @Test
+    void blocksPercentEncodedUploadPrefixes() {
+        when(registry.isProtected("upload/a.png")).thenReturn(true);
+
+        for (var path : List.of("/%75pload/a.png", "/uploa%64/a.png",
+            "/%75%70%6c%6f%61%64/a.png")) {
+            var exchange = exchange(path);
+
+            filter.filter(exchange, chain).block();
+
+            assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode(), path);
+        }
+        verify(registry, org.mockito.Mockito.times(3)).isProtected("upload/a.png");
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void rejectsMatrixParameterAndDoubleSlashBeforeLookup() {
+        var matrix = exchange("/upload;x=1/a.png");
+        filter.filter(matrix, chain).block();
+        assertEquals(HttpStatus.FORBIDDEN, matrix.getResponse().getStatusCode());
+
+        // 相对 URI 会把 // 解析成 authority，必须用绝对 URI 保留双斜杠路径
+        var doubleSlash = MockServerWebExchange.from(MockServerHttpRequest
+            .method(HttpMethod.GET, URI.create("http://localhost//upload/a.png")).build());
+        filter.filter(doubleSlash, chain).block();
+        assertEquals(HttpStatus.FORBIDDEN, doubleSlash.getResponse().getStatusCode());
+
+        verify(registry, never()).isProtected(any());
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void passesNonUploadFirstSegmentWithoutLookup() {
+        for (var path : List.of("/uploads/a.png", "/Upload/a.png", "/x/upload/a.png")) {
+            filter.filter(exchange(path), chain).block();
+        }
+
+        verify(chain, org.mockito.Mockito.times(3)).filter(any());
+        verify(registry, never()).isProtected(any());
+    }
+
+    @Test
+    void allowsUnprotectedEncodedUploadPath() {
+        when(registry.isProtected("upload/a.png")).thenReturn(false);
+
+        filter.filter(exchange("/%75pload/a.png"), chain).block();
+
+        verify(chain).filter(any());
+    }
+
+    @Test
     void rejectsAbnormalPathWithoutRegistryLookup() {
         var exchange = exchange("/upload/..%2fsecret");
 
