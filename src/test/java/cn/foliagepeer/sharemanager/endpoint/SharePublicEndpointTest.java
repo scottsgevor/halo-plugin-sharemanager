@@ -30,6 +30,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
@@ -187,8 +188,8 @@ class SharePublicEndpointTest {
         when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
             new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
 
-        var response = endpoint.downloadSingle("share01", share("demo", false),
-            List.of(item), "i1").block();
+        var response = endpoint.downloadSingle(downloadRequest(HttpMethod.GET, null),
+            "share01", share("demo", false), List.of(item), "i1").block();
 
         assertEquals(HttpStatus.OK, response.statusCode());
         assertEquals("nosniff",
@@ -209,8 +210,8 @@ class SharePublicEndpointTest {
                 MediaType.TEXT_PLAIN)));
 
         var error = assertThrows(ResponseStatusException.class,
-            () -> endpoint.downloadSingle("share01", share("demo", false),
-                List.of(item), "i1").block());
+            () -> endpoint.downloadSingle(downloadRequest(HttpMethod.GET, null),
+                "share01", share("demo", false), List.of(item), "i1").block());
 
         assertEquals(404, error.getStatusCode().value());
         verify(shareStatsService, never()).recordDownload(any());
@@ -222,14 +223,85 @@ class SharePublicEndpointTest {
         when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
             new DownloadTarget.RemoteUri(URI.create("https://s3.example/x"))));
 
-        var response = endpoint.downloadSingle("share01", share("demo", false),
-            List.of(item), "i1").block();
+        var response = endpoint.downloadSingle(downloadRequest(HttpMethod.GET, null),
+            "share01", share("demo", false), List.of(item), "i1").block();
 
         assertEquals(HttpStatus.FOUND, response.statusCode());
         assertEquals(URI.create("https://s3.example/x"),
             response.headers().getLocation());
         assertEquals("no-store",
             response.headers().getFirst(HttpHeaders.CACHE_CONTROL));
+    }
+
+    @Test
+    void headRequestDoesNotCountDownload() {
+        var item = item("i1");
+        stubRemote(item);
+
+        endpoint.downloadSingle(downloadRequest(HttpMethod.HEAD, null), "share01",
+            share("demo", false), List.of(item), "i1").block();
+
+        verify(shareStatsService, never()).recordDownload(any());
+        verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
+    void rangeStartingAtZeroCountsDownload() {
+        var item = item("i1");
+        stubRemote(item);
+
+        endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=0-9"), "share01",
+            share("demo", false), List.of(item), "i1").block();
+
+        verify(shareStatsService).recordDownload("share01");
+        verify(shareStatsService).recordFileDownload("share01", "i1");
+    }
+
+    @Test
+    void continuationRangeDoesNotCountDownload() {
+        var item = item("i1");
+        stubRemote(item);
+
+        endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=100-"), "share01",
+            share("demo", false), List.of(item), "i1").block();
+
+        verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    @Test
+    void suffixRangeDoesNotCountDownload() {
+        var item = item("i1");
+        stubRemote(item);
+
+        endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=-500"), "share01",
+            share("demo", false), List.of(item), "i1").block();
+
+        verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    @Test
+    void invalidRangeDoesNotCountDownload() {
+        var item = item("i1");
+        stubRemote(item);
+
+        endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=abc"), "share01",
+            share("demo", false), List.of(item), "i1").block();
+
+        verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    private void stubRemote(ShareLink.Item item) {
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.RemoteUri(URI.create("https://s3.example/x"))));
+    }
+
+    private static ServerRequest downloadRequest(HttpMethod method, String range) {
+        var request = mock(ServerRequest.class);
+        when(request.method()).thenReturn(method);
+        var headers = mock(ServerRequest.Headers.class);
+        when(request.headers()).thenReturn(headers);
+        when(headers.getFirst(HttpHeaders.RANGE)).thenReturn(range);
+        return request;
     }
 
     private static ShareLink.Item item(String id) {

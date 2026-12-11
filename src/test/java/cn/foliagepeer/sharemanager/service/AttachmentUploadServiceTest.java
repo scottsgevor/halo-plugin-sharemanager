@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -576,7 +577,7 @@ class AttachmentUploadServiceTest {
         }
     }
 
-    static class FakeOptimisticLockException extends RuntimeException {
+    static class FakeOptimisticLockException extends OptimisticLockingFailureException {
 
         FakeOptimisticLockException(String message) {
             super(message);

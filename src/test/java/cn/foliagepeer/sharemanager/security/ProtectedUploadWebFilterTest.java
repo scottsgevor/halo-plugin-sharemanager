@@ -12,21 +12,29 @@ import static org.mockito.Mockito.when;
 import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import java.net.URI;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.web.server.WebFilterChain;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.Role;
+import run.halo.app.core.user.service.RoleService;
+import run.halo.app.extension.Metadata;
 
 class ProtectedUploadWebFilterTest {
 
     private ProtectedAttachmentRegistry registry;
+
+    private RoleService roleService;
 
     private ProtectedUploadWebFilter filter;
 
@@ -35,7 +43,8 @@ class ProtectedUploadWebFilterTest {
     @BeforeEach
     void setUp() {
         registry = mock(ProtectedAttachmentRegistry.class);
-        filter = new ProtectedUploadWebFilter(registry);
+        roleService = mock(RoleService.class);
+        filter = new ProtectedUploadWebFilter(registry, roleService);
         chain = mock(WebFilterChain.class);
         when(chain.filter(any())).thenReturn(Mono.empty());
     }
@@ -174,6 +183,68 @@ class ProtectedUploadWebFilterTest {
     }
 
     @Test
+    void allowsProtectedPathForCustomRoleDependency() {
+        var exchange = exchange("/upload/a.png");
+        when(registry.isProtected("upload/a.png")).thenReturn(true);
+        when(roleService.listDependenciesFlux(Set.of("custom-share-admin")))
+            .thenReturn(Flux.just(role("role-template-view-attachments")));
+
+        filter.filter(exchange, chain)
+            .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(
+                Mono.just(context("ROLE_custom-share-admin"))))
+            .block();
+
+        verify(chain).filter(any());
+    }
+
+    @Test
+    void rejectsCustomRoleWithoutAttachmentDependency() {
+        var exchange = exchange("/upload/a.png");
+        when(registry.isProtected("upload/a.png")).thenReturn(true);
+        when(roleService.listDependenciesFlux(Set.of("custom-other")))
+            .thenReturn(Flux.empty());
+
+        filter.filter(exchange, chain)
+            .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(
+                Mono.just(context("ROLE_custom-other"))))
+            .block();
+
+        assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
+        verify(chain, never()).filter(any());
+    }
+
+    @Test
+    void fastPathDoesNotQueryRoleService() {
+        var exchange = exchange("/upload/a.png");
+        when(registry.isProtected("upload/a.png")).thenReturn(true);
+
+        filter.filter(exchange, chain)
+            .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(
+                Mono.just(context("ROLE_role-template-view-attachments"))))
+            .block();
+
+        verify(chain).filter(any());
+        verify(roleService, never()).listDependenciesFlux(any());
+    }
+
+    @Test
+    void anonymousDoesNotQueryRoleService() {
+        var exchange = exchange("/upload/a.png");
+        when(registry.isProtected("upload/a.png")).thenReturn(true);
+        var anonymous = new AnonymousAuthenticationToken("key", "anonymous",
+            List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority(
+                "ROLE_anonymous")));
+
+        filter.filter(exchange, chain)
+            .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(
+                Mono.just(new SecurityContextImpl(anonymous))))
+            .block();
+
+        assertEquals(HttpStatus.FORBIDDEN, exchange.getResponse().getStatusCode());
+        verify(roleService, never()).listDependenciesFlux(any());
+    }
+
+    @Test
     void roleCheckHandlesPrefixVariants() {
         assertTrue(ProtectedUploadWebFilter.isAttachmentAdminRole(
             "ROLE_role-template-view-attachments"));
@@ -185,6 +256,14 @@ class ProtectedUploadWebFilterTest {
     private static MockServerWebExchange exchange(String path) {
         return MockServerWebExchange.from(
             MockServerHttpRequest.method(HttpMethod.GET, URI.create(path)).build());
+    }
+
+    private static Role role(String name) {
+        var role = new Role();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        role.setMetadata(metadata);
+        return role;
     }
 
     private static SecurityContextImpl context(String authority) {

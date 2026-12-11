@@ -99,7 +99,7 @@ public class AttachmentUploadService {
                 return client.update(fresh);
             }))
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
-                .filter(e -> e.getClass().getSimpleName().contains("Optimistic")));
+                .filter(e -> e instanceof OptimisticLockingFailureException));
     }
 
     public Mono<String> ensureGroup(String shareName, String shareTitle) {
@@ -389,10 +389,8 @@ public class AttachmentUploadService {
                 return client.update(fresh);
             }))
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
-                .filter(e -> {
-                    var simpleName = e.getClass().getSimpleName();
-                    return simpleName.contains("Optimistic") || simpleName.contains("Conflict");
-                }));
+                .filter(e -> e instanceof OptimisticLockingFailureException
+                    || e.getClass().getSimpleName().contains("Conflict")));
     }
 
     private Mono<Void> deleteGroup(String groupName) {

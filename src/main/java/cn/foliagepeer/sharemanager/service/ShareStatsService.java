@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
@@ -136,11 +137,7 @@ public class ShareStatsService {
                     return client.create(stat);
                 })))
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
-                .filter(e -> {
-                    var name = e.getClass().getSimpleName();
-                    return name.contains("Optimistic") || name.contains("Conflict")
-                        || name.contains("AlreadyExists");
-                }));
+                .filter(ShareStatsService::isRetryableConflict));
     }
 
     private Mono<FileStat> mutateFileStat(String shareName, String itemId) {
@@ -162,11 +159,15 @@ public class ShareStatsService {
                     return client.create(stat);
                 })))
             .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
-                .filter(e -> {
-                    var simpleName = e.getClass().getSimpleName();
-                    return simpleName.contains("Optimistic") || simpleName.contains("Conflict")
-                        || simpleName.contains("AlreadyExists");
-                }));
+                .filter(ShareStatsService::isRetryableConflict));
+    }
+
+    private static boolean isRetryableConflict(Throwable e) {
+        if (e instanceof OptimisticLockingFailureException) {
+            return true;
+        }
+        var simpleName = e.getClass().getSimpleName();
+        return simpleName.contains("Conflict") || simpleName.contains("AlreadyExists");
     }
 
     private static String fileStatName(String shareName, String itemId) {

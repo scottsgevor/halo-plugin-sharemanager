@@ -17,6 +17,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -487,8 +488,10 @@ public class ShareLinkService {
     }
 
     private boolean isConflict(Throwable throwable) {
-        var simpleName = throwable.getClass().getSimpleName();
-        return simpleName.contains("Optimistic") || simpleName.contains("Conflict");
+        if (throwable instanceof OptimisticLockingFailureException) {
+            return true;
+        }
+        return throwable.getClass().getSimpleName().contains("Conflict");
     }
 
     private static String normalizeTitle(String title) {

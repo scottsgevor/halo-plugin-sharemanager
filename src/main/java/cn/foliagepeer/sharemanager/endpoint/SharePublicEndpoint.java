@@ -23,9 +23,12 @@ import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpRange;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
@@ -173,28 +176,50 @@ public class SharePublicEndpoint implements CustomEndpoint {
                 var items = link.getSpec().getItems() == null ? List.<ShareLink.Item>of()
                     : link.getSpec().getItems();
                 if (!itemId.isEmpty()) {
-                    return downloadSingle(shareName, link, items, itemId);
+                    return downloadSingle(request, shareName, link, items, itemId);
                 }
                 return downloadZip(shareName, link, items);
             });
     }
 
-    Mono<ServerResponse> downloadSingle(String shareName, ShareLink link,
-                                        List<ShareLink.Item> items, String itemId) {
+    Mono<ServerResponse> downloadSingle(ServerRequest request, String shareName,
+                                        ShareLink link, List<ShareLink.Item> items,
+                                        String itemId) {
         var item = items.stream()
             .filter(it -> itemId.equals(it.getId()))
             .findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件不存在"));
+        var countDownload = shouldCountDownload(request);
         return attachmentDownloadService.resolve(item)
             .flatMap(target -> switch (target) {
-                case DownloadTarget.LocalFile local -> downloadLocal(shareName, item, local);
-                case DownloadTarget.RemoteUri remote -> downloadRemote(shareName, item, remote);
+                case DownloadTarget.LocalFile local ->
+                    downloadLocal(shareName, item, local, countDownload);
+                case DownloadTarget.RemoteUri remote ->
+                    downloadRemote(shareName, item, remote, countDownload);
             });
     }
 
+    /** HEAD 探测与续传/后缀 Range 不计入下载次数。 */
+    private static boolean shouldCountDownload(ServerRequest request) {
+        if (HttpMethod.HEAD.equals(request.method())) {
+            return false;
+        }
+        var rangeHeader = request.headers().getFirst(HttpHeaders.RANGE);
+        if (!StringUtils.hasText(rangeHeader)) {
+            return true;
+        }
+        try {
+            return HttpRange.parseRanges(rangeHeader).stream()
+                .anyMatch(range -> range.getRangeStart(Long.MAX_VALUE) == 0);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     private Mono<ServerResponse> downloadLocal(String shareName, ShareLink.Item item,
-                                               DownloadTarget.LocalFile target) {
+                                               DownloadTarget.LocalFile target,
+                                               boolean countDownload) {
         return Mono.fromCallable(() -> Files.isRegularFile(target.path()))
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(exists -> {
@@ -202,8 +227,10 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "文件已丢失"));
                 }
-                shareStatsService.recordDownload(shareName);
-                shareStatsService.recordFileDownload(shareName, item.getId());
+                if (countDownload) {
+                    shareStatsService.recordDownload(shareName);
+                    shareStatsService.recordFileDownload(shareName, item.getId());
+                }
                 return ServerResponse.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                         contentDisposition(target.fileName()))
@@ -215,9 +242,12 @@ public class SharePublicEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> downloadRemote(String shareName, ShareLink.Item item,
-                                                DownloadTarget.RemoteUri target) {
-        shareStatsService.recordDownload(shareName);
-        shareStatsService.recordFileDownload(shareName, item.getId());
+                                                DownloadTarget.RemoteUri target,
+                                                boolean countDownload) {
+        if (countDownload) {
+            shareStatsService.recordDownload(shareName);
+            shareStatsService.recordFileDownload(shareName, item.getId());
+        }
         return ServerResponse.status(HttpStatus.FOUND)
             .location(target.uri())
             .header(HttpHeaders.CACHE_CONTROL, "no-store")
