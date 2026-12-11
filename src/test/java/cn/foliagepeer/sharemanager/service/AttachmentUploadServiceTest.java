@@ -23,6 +23,8 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
@@ -31,10 +33,12 @@ import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.Constant;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.core.extension.attachment.Group;
 import run.halo.app.core.extension.service.AttachmentService;
@@ -61,6 +65,8 @@ class AttachmentUploadServiceTest {
         protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
         service = new AttachmentUploadService(attachmentService, client, settingsService,
             protectedAttachmentRegistry);
+        ReflectionTestUtils.setField(service, "finalizerWaitTimeout", Duration.ofMillis(200));
+        ReflectionTestUtils.setField(service, "finalizerPollInterval", Duration.ofMillis(5));
     }
 
     @Test
@@ -466,6 +472,108 @@ class AttachmentUploadServiceTest {
 
         assertEquals(0L, count);
         verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void deleteAttachmentSkipsWaitWhenFinalizerPresent() {
+        var att = attachment("att-f", "default-policy");
+        att.getMetadata().setCreationTimestamp(Instant.now());
+        att.getMetadata().setFinalizers(Set.of(Constant.FINALIZER_NAME));
+        when(client.fetch(Attachment.class, "att-f")).thenReturn(Mono.just(att));
+        when(client.delete(att)).thenReturn(Mono.just(att));
+
+        assertEquals(Boolean.TRUE, service.deleteAttachment("att-f").block());
+
+        verify(client, times(2)).fetch(Attachment.class, "att-f");
+        verify(attachmentService, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void deleteAttachmentWaitsForFinalizerBeforeDeleting() {
+        var recent = attachment("att-w", "default-policy");
+        recent.getMetadata().setCreationTimestamp(Instant.now());
+        var withFinalizer = attachment("att-w", "default-policy");
+        withFinalizer.getMetadata().setCreationTimestamp(
+            recent.getMetadata().getCreationTimestamp());
+        withFinalizer.getMetadata().setFinalizers(Set.of(Constant.FINALIZER_NAME));
+        var fetches = new AtomicInteger();
+        when(client.fetch(Attachment.class, "att-w")).thenAnswer(invocation ->
+            Mono.just(fetches.incrementAndGet() >= 2 ? withFinalizer : recent));
+        when(client.delete(withFinalizer)).thenReturn(Mono.just(withFinalizer));
+
+        assertEquals(Boolean.TRUE,
+            service.deleteAttachment("att-w").block(Duration.ofSeconds(2)));
+
+        verify(attachmentService, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void deleteAttachmentFallsBackWhenFinalizerNeverArrives() {
+        var att = attachment("att-t", "default-policy");
+        att.getMetadata().setCreationTimestamp(Instant.now());
+        when(client.fetch(Attachment.class, "att-t")).thenReturn(Mono.just(att));
+        when(attachmentService.delete(att)).thenReturn(Mono.just(att));
+        when(client.delete(att)).thenReturn(Mono.just(att));
+
+        assertEquals(Boolean.TRUE,
+            service.deleteAttachment("att-t").block(Duration.ofSeconds(2)));
+
+        verify(attachmentService, times(1)).delete(att);
+        verify(client).delete(att);
+    }
+
+    @Test
+    void deleteAttachmentFallbackToleratesMissingResource() {
+        var att = attachment("att-e", "default-policy");
+        att.getMetadata().setCreationTimestamp(Instant.now());
+        when(client.fetch(Attachment.class, "att-e")).thenReturn(Mono.just(att));
+        when(attachmentService.delete(att))
+            .thenReturn(Mono.error(new ExtensionNotFoundException("gone")));
+        when(client.delete(att)).thenReturn(Mono.just(att));
+
+        assertEquals(Boolean.TRUE,
+            service.deleteAttachment("att-e").block(Duration.ofSeconds(2)));
+
+        verify(client).delete(att);
+    }
+
+    @Test
+    void deleteAttachmentDoesNotWaitForOldAttachment() {
+        var att = aged(attachment("att-o", "default-policy"), Duration.ofMinutes(2));
+        when(client.fetch(Attachment.class, "att-o")).thenReturn(Mono.just(att));
+        when(client.delete(att)).thenReturn(Mono.just(att));
+
+        assertEquals(Boolean.TRUE, service.deleteAttachment("att-o").block());
+
+        verify(client, times(2)).fetch(Attachment.class, "att-o");
+        verify(attachmentService, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupUnprotectsOnlySuccessfullyDeletedLabeledAttachments() {
+        var ok = shareAttachment("att-ok", "share001");
+        var failed = shareAttachment("att-fail", "share001");
+        var noLabel = attachment("att-nolabel", "default-policy");
+        when(client.fetch(Attachment.class, "att-ok")).thenReturn(Mono.just(ok));
+        when(client.fetch(Attachment.class, "att-fail"))
+            .thenReturn(Mono.error(new RuntimeException("boom")));
+        when(client.fetch(Attachment.class, "att-nolabel")).thenReturn(Mono.just(noLabel));
+        when(client.delete(any(Attachment.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.cleanup(List.of(ok, failed, noLabel)).block();
+
+        verify(protectedAttachmentRegistry).unprotect("att-ok", "share001");
+        verify(protectedAttachmentRegistry, never()).unprotect(eq("att-fail"), anyString());
+        verify(protectedAttachmentRegistry, never()).unprotect(eq("att-nolabel"), anyString());
+    }
+
+    /** 模拟 Halo application 模块的异常类型（插件编译期不可见，按类型名容错）。 */
+    static class ExtensionNotFoundException extends RuntimeException {
+
+        ExtensionNotFoundException(String message) {
+            super(message);
+        }
     }
 
     static class FakeOptimisticLockException extends RuntimeException {
