@@ -116,7 +116,8 @@ done
 [ "$phase" = "STARTED" ] || fail "插件未启动，phase=$phase"
 
 echo '== 配置存储策略 =='
-POLICIES=$(curl -sS -b "$COOKIE" "$BASE/apis/storage.halo.run/v1alpha1/policies?page=0&size=10")
+POLICIES=$(curl -sS -b "$COOKIE" \
+  "$BASE/apis/storage.halo.run/v1alpha1/policies?page=0&size=10&sort=metadata.creationTimestamp,desc")
 POLICY=$(printf '%s' "$POLICIES" | json_get items 0 metadata name)
 [ -n "$POLICY" ] || fail "未找到可用的存储策略"
 expect_code 204 -b "$COOKIE" -X PUT "$CONSOLE_API/config" \
