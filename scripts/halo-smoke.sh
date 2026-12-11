@@ -125,7 +125,7 @@ echo '== 安装并启用插件 =='
 JAR=$(ls dist/plugin-sharemanager-*.jar | head -1)
 [ -f "$JAR" ] || fail "找不到插件 jar"
 JAR_PLUGIN_NAME=$(unzip -p "$JAR" plugin.yaml \
-  | awk '/^metadata:/{m=1} m && /^  name:/{print $2; exit}')
+  | awk '/^metadata:/{m=1} m && /^  name:/{print $2; exit}' | tr -d '"')
 [ -n "$JAR_PLUGIN_NAME" ] || fail "无法从 plugin.yaml 读取 metadata.name"
 INSTALL_JSON=$(curl -sS -b "$COOKIE" -X POST "$HALO_CONSOLE/plugins/install" -F "file=@$JAR")
 PLUGIN_NAME=$(printf '%s' "$INSTALL_JSON" | json_get metadata name)
