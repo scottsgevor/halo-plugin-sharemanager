@@ -400,7 +400,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private record ImportedEntry(String attachmentName, Attachment attachment) {
     }
 
-    private Mono<ServerResponse> importAttachments(ServerRequest request) {
+    Mono<ServerResponse> importAttachments(ServerRequest request) {
         var name = request.pathVariable("name");
         return request.bodyToMono(ImportRequest.class)
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
