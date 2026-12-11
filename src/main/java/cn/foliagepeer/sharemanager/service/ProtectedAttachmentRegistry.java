@@ -311,8 +311,11 @@ public class ProtectedAttachmentRegistry {
     }
 
     /**
-     * 请求路径归一化：基于原始未解码路径，先拒绝异常序列，再严格解码一次。
-     * 按路径段判断 {@code .}/{@code ..}，不误杀 {@code a..b.png} 这类正常文件名。
+     * 请求路径归一化：先拒绝异常序列，再严格解码一次，按解码后的前缀判定是否位于
+     * /upload/ 下。按路径段判断 {@code .}/{@code ..}，不误杀 {@code a..b.png} 这类正常文件名。
+     *
+     * <p>调用方必须先用路由同口径判定首个路径段（解码值须为 upload）再调用本方法，
+     * 否则非 upload 路径会因解码后不以 /upload/ 开头而返回 null。
      *
      * <p>返回 null 表示非法路径，过滤器必须直接 403（不可放行）：
      * 防止 matrix 参数（{@code ;}）或双斜杠在服务端归一化后命中受保护文件造成绕过。
@@ -320,7 +323,7 @@ public class ProtectedAttachmentRegistry {
      * @return 归一化相对路径（如 upload/期末试卷.pdf）；非法路径返回 null
      */
     public static String normalizeUploadPath(String rawPath) {
-        if (rawPath == null || !rawPath.startsWith(UPLOAD_PREFIX)) {
+        if (rawPath == null) {
             return null;
         }
         var lower = rawPath.toLowerCase(Locale.ROOT);
