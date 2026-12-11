@@ -42,3 +42,55 @@ jobs:
           name: plugin-sharemanager
           path: build/libs/plugin-sharemanager-*.jar
           if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download plugin jar
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin-sharemanager
+          path: dist
+
+      - name: Download Halo 2.27.3
+        run: |
+          base=https://github.com/halo-dev/halo/releases/download/v2.27.3
+          curl -fsSL -o halo.jar "$base/halo-2.27.3.jar"
+          hash=$(curl -fsSL "$base/halo-2.27.3.jar.sha256" | awk '{print $1}')
+          echo "$hash  halo.jar" | sha256sum -c -
+
+      - name: Start Halo
+        run: |
+          mkdir -p "$RUNNER_TEMP/halo"
+          java -jar halo.jar \
+            --halo.work-dir="$RUNNER_TEMP/halo" \
+            --server.port=8090 > "$RUNNER_TEMP/halo.log" 2>&1 &
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:8090/actuator/health >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          echo "Halo 未在 180 秒内就绪"
+          tail -100 "$RUNNER_TEMP/halo.log"
+          exit 1
+
+      - name: Run smoke assertions
+        env:
+          WORK_DIR: ${{ runner.temp }}/halo
+        run: bash scripts/halo-smoke.sh
+
+      - name: Upload Halo log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: halo-smoke-log
+          path: ${{ runner.temp }}/halo.log
