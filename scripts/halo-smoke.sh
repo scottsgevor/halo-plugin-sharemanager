@@ -32,7 +32,7 @@ http_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
 expect_code() {
   local want=$1; shift
   local got
-  got=$(http_code "$@")
+  got=$(http_code "$@" || true)
   [ "$got" = "$want" ] || fail "期望 HTTP $want，实际 $got：$*"
 }
 
@@ -41,7 +41,7 @@ expect_code_retry() {
   local want=$1 times=$2; shift 2
   local got=''
   for _ in $(seq 1 "$times"); do
-    got=$(http_code "$@")
+    got=$(http_code "$@" || true)
     [ "$got" = "$want" ] && return 0
     sleep 0.5
   done
@@ -63,6 +63,8 @@ print(urllib.parse.urlsplit(sys.argv[1].strip()).path)' "$1"
 
 assert_gone() {
   local pattern=$1 deadline=$((SECONDS + 10))
+  # 目录不存在时 find 无输出，原实现会误判为「文件已消失」而空跑通过
+  [ -d "$UPLOAD_DIR" ] || fail "上传目录不存在：$UPLOAD_DIR（无法执行残留断言）"
   while (( SECONDS < deadline )); do
     if ! find "$UPLOAD_DIR" -name "$pattern" -print -quit 2>/dev/null | grep -q .; then
       return 0
@@ -80,7 +82,7 @@ setup_code=$(curl -s -o "$TMP_DIR/setup.json" -w '%{http_code}' -X POST "$BASE/s
   --data-urlencode 'email=smoke@example.com' \
   --data-urlencode 'siteTitle=Smoke' \
   --data-urlencode 'language=zh-CN' \
-  --data-urlencode "externalUrl=$BASE")
+  --data-urlencode "externalUrl=$BASE" || true)
 case "$setup_code" in
   200|204) ;;
   *) cat "$TMP_DIR/setup.json" >&2 || true; fail "系统初始化失败 HTTP $setup_code" ;;
@@ -112,7 +114,7 @@ LOGIN_CODE=$(curl -sS -o "$TMP_DIR/login.json" -D "$TMP_DIR/login.headers" \
   --data-urlencode "_csrf=$CSRF")
 LOGIN_LOCATION=$(grep -i '^location:' "$TMP_DIR/login.headers" | tr -d '\r' | head -1 || true)
 CHECK_CODE=$(http_code -b "$COOKIE" \
-  "$HALO_CONSOLE/plugins?page=0&size=1&sort=metadata.creationTimestamp,desc")
+  "$HALO_CONSOLE/plugins?page=0&size=1&sort=metadata.creationTimestamp,desc" || true)
 if [ "$CHECK_CODE" != 200 ]; then
   echo "登录 POST: $LOGIN_CODE $LOGIN_LOCATION" >&2
   echo "插件列表: $CHECK_CODE" >&2
@@ -190,7 +192,7 @@ for p in "/%75pload/$REST" "/uploa%64/$REST" "/%75%70%6c%6f%61%64/$REST"; do
   expect_code 403 --path-as-is "$BASE$p"
 done
 for p in "/upload;x=1/$REST" "//upload/$REST"; do
-  got=$(http_code --path-as-is "$BASE$p")
+  got=$(http_code --path-as-is "$BASE$p" || true)
   case "$got" in
     400|403|404) : ;;
     *) fail "异常路径应被拒绝，实际 $got：$p" ;;
@@ -217,18 +219,19 @@ TOKEN=$(curl -sS -X POST "$PUBLIC_API/verifications" \
   | json_get token)
 [ -n "$TOKEN" ] || fail "未取得访问令牌"
 DOWNLOAD_URL="$PUBLIC_API/sharelinks/$SLUG/download?itemId=$ITEM_ID&token=$TOKEN"
-DOWNLOAD_CODE=$(curl -sS -o "$TMP_DIR/download.bin" -w '%{http_code}' "$DOWNLOAD_URL")
+DOWNLOAD_CODE=$(curl -sS -o "$TMP_DIR/download.bin" -w '%{http_code}' \
+  "$DOWNLOAD_URL" || true)
 [ "$DOWNLOAD_CODE" = 200 ] || fail "受控下载期望 200，实际 $DOWNLOAD_CODE"
 [ -s "$TMP_DIR/download.bin" ] || fail "受控下载响应体为空"
 RANGE_CODE=$(curl -sS -D "$TMP_DIR/range.headers" -o /dev/null -w '%{http_code}' \
-  -H 'Range: bytes=0-9' "$DOWNLOAD_URL")
+  -H 'Range: bytes=0-9' "$DOWNLOAD_URL" || true)
 [ "$RANGE_CODE" = 206 ] || fail "Range 下载期望 206，实际 $RANGE_CODE"
 grep -qi '^content-range:' "$TMP_DIR/range.headers" || fail "Range 响应缺少 Content-Range"
 
 echo '== 缩略图 via-uri 最终仍被拦截 =='
 ENC=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PERMALINK")
 VIA_CODE=$(curl -sS -L --max-redirs 5 --path-as-is -o /dev/null -w '%{http_code}' \
-  "$BASE/apis/api.storage.halo.run/v1alpha1/thumbnails/-/via-uri?uri=$ENC&size=M")
+  "$BASE/apis/api.storage.halo.run/v1alpha1/thumbnails/-/via-uri?uri=$ENC&size=M" || true)
 [ "$VIA_CODE" = 403 ] || fail "via-uri 最终期望 403，实际 $VIA_CODE"
 
 echo '== 分享到期后编码直链仍 403 =='
@@ -245,7 +248,8 @@ S2=$(printf '%s' "$S2_JSON" | json_get name)
 BATCH_CODE=$(curl -sS -o "$TMP_DIR/batch.json" -w '%{http_code}' -b "$COOKIE" \
   -X POST "$CONSOLE_API/sharelinks/$S2/upload" \
   -F "files=@$TMP_DIR/tiny.png;filename=batch-a.png" -F 'paths=batch-a.png' \
-  -F "files=@$TMP_DIR/fake.bin;filename=batch-b.png;type=text/plain" -F 'paths=batch-b.png')
+  -F "files=@$TMP_DIR/fake.bin;filename=batch-b.png;type=text/plain" -F 'paths=batch-b.png' \
+  || true)
 [ "$BATCH_CODE" = 415 ] || {
   cat "$TMP_DIR/batch.json" >&2 || true
   fail "批次上传期望 415，实际 $BATCH_CODE"
