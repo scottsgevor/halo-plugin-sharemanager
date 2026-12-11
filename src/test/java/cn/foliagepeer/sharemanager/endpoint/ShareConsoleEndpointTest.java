@@ -2,6 +2,7 @@ package cn.foliagepeer.sharemanager.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -12,7 +13,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.model.ShareLink;
+import cn.foliagepeer.sharemanager.model.ShareStat;
 import cn.foliagepeer.sharemanager.service.AttachmentUploadService;
 import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
@@ -354,5 +357,172 @@ class ShareConsoleEndpointTest {
         verify(attachmentUploadService).deleteAttachment("att-1");
         // 删除失败时保持保护，避免直链泄露
         verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
+    }
+
+    @Test
+    void importRejectsAttachmentOwnedByAnotherShare() {
+        var attachment = attachment("att-1");
+        attachment.getMetadata().setLabels(Map.of(
+            ShareManagerConstants.LABEL_SHARE_ATTACHMENT, "otherShare"));
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(importRequest(List.of("att-1"))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    void importRejectsAttachmentInShareGroup() {
+        var attachment = attachment("att-1");
+        attachment.getSpec().setGroupName("share-abc");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(importRequest(List.of("att-1"))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    void importRejectsSelfReference() {
+        var attachment = attachment("att-1");
+        attachment.getMetadata().setLabels(Map.of(
+            ShareManagerConstants.LABEL_SHARE_ATTACHMENT, "share01"));
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(importRequest(List.of("att-1"))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    void importValidatesWholeBatchBeforeProtecting() {
+        var ok = attachment("att-ok");
+        var blocked = attachment("att-blocked");
+        blocked.getMetadata().setLabels(Map.of(
+            ShareManagerConstants.LABEL_SHARE_ATTACHMENT, "otherShare"));
+        when(client.fetch(Attachment.class, "att-ok")).thenReturn(Mono.just(ok));
+        when(client.fetch(Attachment.class, "att-blocked")).thenReturn(Mono.just(blocked));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(
+                importRequest(List.of("att-ok", "att-blocked"))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    void importProtectsOnlyAfterAppendSucceeds() {
+        var a1 = attachment("att-1");
+        var a2 = attachment("att-2");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(a1));
+        when(client.fetch(Attachment.class, "att-2")).thenReturn(Mono.just(a2));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        var response = endpoint.importAttachments(importRequest(List.of("att-1", "att-2")));
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(protectedAttachmentRegistry).protect(a1, ShareLink.SourceType.ATTACHMENT,
+            "share01");
+        verify(protectedAttachmentRegistry).protect(a2, ShareLink.SourceType.ATTACHMENT,
+            "share01");
+    }
+
+    @Test
+    void importDoesNotProtectWhenAppendFails() {
+        var attachment = attachment("att-1");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.error(new RuntimeException("boom")));
+
+        var response = endpoint.importAttachments(importRequest(List.of("att-1")));
+
+        assertThrows(RuntimeException.class, response::block);
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    void importAllowsRetainedAttachment() {
+        var attachment = attachment("att-1");
+        attachment.getMetadata().setLabels(Map.of(
+            ShareManagerConstants.LABEL_SHARE_RETAINED, "true"));
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        var response = endpoint.importAttachments(importRequest(List.of("att-1")));
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(protectedAttachmentRegistry).protect(attachment,
+            ShareLink.SourceType.ATTACHMENT, "share01");
+    }
+
+    @Test
+    void importAllowsPlainAttachment() {
+        var attachment = attachment("att-1");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        var response = endpoint.importAttachments(importRequest(List.of("att-1")));
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(protectedAttachmentRegistry).protect(attachment,
+            ShareLink.SourceType.ATTACHMENT, "share01");
+    }
+
+    @Test
+    void importRejectsMissingAttachment() {
+        when(client.fetch(Attachment.class, "att-missing")).thenReturn(Mono.empty());
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(
+                importRequest(List.of("att-missing"))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        assertTrue(error.getReason() != null && error.getReason().contains("附件不存在"));
+        verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    private static ServerRequest importRequest(List<String> names) {
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        when(request.bodyToMono(ShareConsoleEndpoint.ImportRequest.class))
+            .thenReturn(Mono.just(new ShareConsoleEndpoint.ImportRequest(names)));
+        return request;
+    }
+
+    private static Attachment attachment(String name) {
+        var attachment = new Attachment();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        attachment.setMetadata(metadata);
+        attachment.setSpec(new Attachment.AttachmentSpec());
+        attachment.getSpec().setDisplayName(name);
+        attachment.getSpec().setSize(1L);
+        return attachment;
+    }
+
+    private static ShareLink shareLink(String name, String title) {
+        var link = new ShareLink();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        link.setMetadata(metadata);
+        link.getSpec().setTitle(title);
+        link.getSpec().setSlug("s");
+        return link;
     }
 }

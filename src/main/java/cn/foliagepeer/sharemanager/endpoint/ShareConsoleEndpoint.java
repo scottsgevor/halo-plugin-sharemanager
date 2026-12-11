@@ -379,7 +379,28 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     public record ImportRequest(List<String> attachmentNames) {
     }
 
-    private Mono<ServerResponse> importAttachments(ServerRequest request) {
+    /**
+     * 附件是否归属某个分享：带分享归属 label，或位于 share-* 隐藏分组内。
+     *
+     * <p>保留（retained）的附件已由 releaseFromGroup 解除分组并移除归属 label，
+     * 不命中本判定，仍可作为普通附件导入。
+     */
+    private static boolean belongsToShare(Attachment attachment) {
+        var metadata = attachment.getMetadata();
+        var labels = metadata == null ? null : metadata.getLabels();
+        if (labels != null && labels.containsKey(ShareManagerConstants.LABEL_SHARE_ATTACHMENT)) {
+            return true;
+        }
+        var spec = attachment.getSpec();
+        var groupName = spec == null ? null : spec.getGroupName();
+        return groupName != null && groupName.startsWith(AttachmentUploadService.GROUP_PREFIX);
+    }
+
+    /** 校验通过的导入条目：附件名 + 附件对象，供持久化成功后登记保护索引。 */
+    private record ImportedEntry(String attachmentName, Attachment attachment) {
+    }
+
+    Mono<ServerResponse> importAttachments(ServerRequest request) {
         var name = request.pathVariable("name");
         return request.bodyToMono(ImportRequest.class)
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
@@ -396,17 +417,23 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                     return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "请选择要导入的附件"));
                 }
+                // 全批校验：此处不登记保护索引；任一条目不通过即整体 400
                 return Flux.fromIterable(names)
-                    .concatMap(attachmentName -> client.fetch(Attachment.class,
-                            attachmentName)
+                    .concatMap(attachmentName -> client.fetch(Attachment.class, attachmentName)
                         .switchIfEmpty(Mono.error(new ResponseStatusException(
                             HttpStatus.BAD_REQUEST, "附件不存在: " + attachmentName)))
-                        .doOnNext(attachment -> protectedAttachmentRegistry.protect(
-                            attachment, ShareLink.SourceType.ATTACHMENT, name))
-                        .map(attachment -> toImportedItem(attachmentName, attachment)))
+                        .flatMap(attachment -> belongsToShare(attachment)
+                            ? Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                                "附件 " + attachmentName + " 属于其他分享，不能作为引用导入"))
+                            : Mono.just(new ImportedEntry(attachmentName, attachment))))
                     .collectList();
             })
-            .flatMap(items -> shareLinkService.appendItems(name, items))
+            .flatMap(entries -> shareLinkService.appendItems(name, entries.stream()
+                    .map(entry -> toImportedItem(entry.attachmentName(), entry.attachment()))
+                    .toList())
+                // 仅在持久化成功后登记保护索引，避免批次中途失败时前序条目残留在索引
+                .doOnNext(link -> entries.forEach(entry -> protectedAttachmentRegistry.protect(
+                    entry.attachment(), ShareLink.SourceType.ATTACHMENT, name))))
             .flatMap(this::respond);
     }
 
