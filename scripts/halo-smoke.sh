@@ -86,10 +86,13 @@ case "$setup_code" in
   *) cat "$TMP_DIR/setup.json" >&2 || true; fail "系统初始化失败 HTTP $setup_code" ;;
 esac
 
-# Halo 2.27 登录密码需用登录页内嵌的 RSA 公钥（RSA/ECB/PKCS1Padding）加密后再 Base64
+# Halo 2.27 登录密码需用登录页内嵌的 RSA 公钥（RSA/ECB/PKCS1Padding）加密后再 Base64；
+# CSRF 使用 XOR 掩码令牌，必须取页面表单里的 _csrf 值
 LOGIN_HTML=$(curl -sS -c "$COOKIE" "$BASE/login")
-XSRF=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIE" | tail -1)
-[ -n "$XSRF" ] || fail "未获取到 XSRF-TOKEN"
+CSRF=$(printf '%s' "$LOGIN_HTML" \
+  | grep -o 'name="_csrf" value="[^"]*"' | head -1 \
+  | sed 's/.*value="//;s/"$//')
+[ -n "$CSRF" ] || fail "登录页未包含 CSRF 令牌"
 PUBKEY_B64=$(printf '%s' "$LOGIN_HTML" \
   | grep -o 'const publicKey = "[^"]*"' | head -1 \
   | sed 's/^const publicKey = "//;s/"$//' \
@@ -104,9 +107,9 @@ ENC_PASSWORD=$(printf '%s' "$ADMIN_PASSWORD" \
 [ -n "$ENC_PASSWORD" ] || fail "登录密码加密失败"
 LOGIN_CODE=$(curl -sS -o "$TMP_DIR/login.json" -D "$TMP_DIR/login.headers" \
   -w '%{http_code}' -b "$COOKIE" -c "$COOKIE" -X POST "$BASE/login" \
-  -H "X-XSRF-TOKEN: $XSRF" \
   --data-urlencode 'username=admin' \
-  --data-urlencode "password=$ENC_PASSWORD")
+  --data-urlencode "password=$ENC_PASSWORD" \
+  --data-urlencode "_csrf=$CSRF")
 LOGIN_LOCATION=$(grep -i '^location:' "$TMP_DIR/login.headers" | tr -d '\r' | head -1 || true)
 CHECK_CODE=$(http_code -b "$COOKIE" \
   "$HALO_CONSOLE/plugins?page=0&size=1&sort=metadata.creationTimestamp,desc")
