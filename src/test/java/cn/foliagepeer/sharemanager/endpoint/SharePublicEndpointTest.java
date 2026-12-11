@@ -300,7 +300,7 @@ class SharePublicEndpointTest {
         when(request.method()).thenReturn(method);
         var headers = mock(ServerRequest.Headers.class);
         when(request.headers()).thenReturn(headers);
-        when(headers.getFirst(HttpHeaders.RANGE)).thenReturn(range);
+        when(headers.firstHeader(HttpHeaders.RANGE)).thenReturn(range);
         return request;
     }
 

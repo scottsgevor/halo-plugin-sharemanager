@@ -205,7 +205,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
         if (HttpMethod.HEAD.equals(request.method())) {
             return false;
         }
-        var rangeHeader = request.headers().getFirst(HttpHeaders.RANGE);
+        var rangeHeader = request.headers().firstHeader(HttpHeaders.RANGE);
         if (!StringUtils.hasText(rangeHeader)) {
             return true;
         }

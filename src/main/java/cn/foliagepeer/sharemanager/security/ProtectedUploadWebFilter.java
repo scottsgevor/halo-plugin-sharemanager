@@ -98,7 +98,7 @@ public class ProtectedUploadWebFilter implements AfterSecurityWebFilter {
                 // 慢路径：展开角色依赖，覆盖自定义角色继承附件权限的情况
                 return roleService.listDependenciesFlux(roleNames)
                     .map(role -> role.getMetadata().getName())
-                    .anyMatch(ALLOWED_ROLES::contains)
+                    .any(ALLOWED_ROLES::contains)
                     .defaultIfEmpty(false);
             })
             .defaultIfEmpty(false);
