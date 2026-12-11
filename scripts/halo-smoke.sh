@@ -74,7 +74,12 @@ assert_gone() {
 
 echo '== 初始化与登录 =='
 setup_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/system/setup" \
-  -d "username=admin&password=$ADMIN_PASSWORD&email=smoke@example.com")
+  --data-urlencode 'username=admin' \
+  --data-urlencode "password=$ADMIN_PASSWORD" \
+  --data-urlencode 'email=smoke@example.com' \
+  --data-urlencode 'siteTitle=Smoke' \
+  --data-urlencode 'language=zh-CN' \
+  --data-urlencode "externalUrl=$BASE")
 case "$setup_code" in 200|204) ;; *) fail "系统初始化失败 HTTP $setup_code" ;; esac
 
 curl -sS -c "$COOKIE" "$BASE/login" -o /dev/null
