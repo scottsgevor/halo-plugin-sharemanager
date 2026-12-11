@@ -92,7 +92,8 @@ XSRF=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIE" | tail -1)
 [ -n "$XSRF" ] || fail "未获取到 XSRF-TOKEN"
 PUBKEY_B64=$(printf '%s' "$LOGIN_HTML" \
   | grep -o 'const publicKey = "[^"]*"' | head -1 \
-  | sed 's/^const publicKey = "//;s/"$//')
+  | sed 's/^const publicKey = "//;s/"$//' \
+  | sed 's|\\/|/|g')
 [ -n "$PUBKEY_B64" ] || fail "登录页未包含公钥"
 printf '%s' "$PUBKEY_B64" | base64 -d > "$TMP_DIR/pub.der"
 openssl pkey -pubin -inform DER -in "$TMP_DIR/pub.der" -out "$TMP_DIR/pub.pem" 2>/dev/null \
