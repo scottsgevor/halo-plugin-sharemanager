@@ -210,9 +210,9 @@ for p in /uploads/x /Upload/x /x/upload/x; do
 done
 
 echo '== 提取码与受控下载 =='
-expect_code 403 -X POST "$PUBLIC_API/sharelinks/verifications" \
+expect_code 403 -X POST "$PUBLIC_API/verifications" \
   -H 'Content-Type: application/json' -d "{\"slug\":\"$SLUG\",\"password\":\"nope\"}"
-TOKEN=$(curl -sS -X POST "$PUBLIC_API/sharelinks/verifications" \
+TOKEN=$(curl -sS -X POST "$PUBLIC_API/verifications" \
   -H 'Content-Type: application/json' -d "{\"slug\":\"$SLUG\",\"password\":\"Ab3k\"}" \
   | json_get token)
 [ -n "$TOKEN" ] || fail "未取得访问令牌"
