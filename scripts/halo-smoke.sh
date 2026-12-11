@@ -86,15 +86,34 @@ case "$setup_code" in
   *) cat "$TMP_DIR/setup.json" >&2 || true; fail "系统初始化失败 HTTP $setup_code" ;;
 esac
 
+# Halo 2.27 登录密码需用 /login/public-key 的 RSA 公钥（RSA/ECB/PKCS1Padding）加密后再 Base64
 curl -sS -c "$COOKIE" "$BASE/login" -o /dev/null
 XSRF=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIE" | tail -1)
 [ -n "$XSRF" ] || fail "未获取到 XSRF-TOKEN"
-curl -sS -b "$COOKIE" -c "$COOKIE" -X POST "$BASE/login" \
+PUBKEY_B64=$(curl -sS "$BASE/login/public-key" | json_get base64Format)
+[ -n "$PUBKEY_B64" ] || fail "未获取到登录公钥"
+printf '%s' "$PUBKEY_B64" | base64 -d > "$TMP_DIR/pub.der"
+openssl pkey -pubin -inform DER -in "$TMP_DIR/pub.der" -out "$TMP_DIR/pub.pem" 2>/dev/null \
+  || fail "公钥格式转换失败"
+ENC_PASSWORD=$(printf '%s' "$ADMIN_PASSWORD" \
+  | openssl pkeyutl -encrypt -pubin -inkey "$TMP_DIR/pub.pem" \
+      -pkeyopt rsa_padding_mode:pkcs1 2>/dev/null | base64 -w0)
+[ -n "$ENC_PASSWORD" ] || fail "登录密码加密失败"
+LOGIN_CODE=$(curl -sS -o "$TMP_DIR/login.json" -D "$TMP_DIR/login.headers" \
+  -w '%{http_code}' -b "$COOKIE" -c "$COOKIE" -X POST "$BASE/login" \
   -H "X-XSRF-TOKEN: $XSRF" \
   --data-urlencode 'username=admin' \
-  --data-urlencode "password=$ADMIN_PASSWORD" \
-  -o /dev/null
-expect_code 200 -b "$COOKIE" "$HALO_CONSOLE/plugins?page=0&size=1&sort=metadata.creationTimestamp,desc"
+  --data-urlencode "password=$ENC_PASSWORD")
+LOGIN_LOCATION=$(grep -i '^location:' "$TMP_DIR/login.headers" | tr -d '\r' | head -1 || true)
+CHECK_CODE=$(http_code -b "$COOKIE" \
+  "$HALO_CONSOLE/plugins?page=0&size=1&sort=metadata.creationTimestamp,desc")
+if [ "$CHECK_CODE" != 200 ]; then
+  echo "登录 POST: $LOGIN_CODE $LOGIN_LOCATION" >&2
+  echo "插件列表: $CHECK_CODE" >&2
+  head -c 500 "$TMP_DIR/login.json" >&2 || true
+  echo >&2
+  fail "登录后访问插件列表失败"
+fi
 
 echo '== 安装并启用插件 =='
 JAR=$(ls dist/plugin-sharemanager-*.jar | head -1)
