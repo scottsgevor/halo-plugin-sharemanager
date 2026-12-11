@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import cn.foliagepeer.sharemanager.service.AttachmentUploadService;
+import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -52,6 +54,8 @@ class ShareConsoleEndpointTest {
 
     private ReactiveExtensionClient client;
 
+    private ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
     private ShareConsoleEndpoint endpoint;
 
     @BeforeEach
@@ -60,6 +64,7 @@ class ShareConsoleEndpointTest {
         attachmentUploadService = mock(AttachmentUploadService.class);
         shareSettingsService = mock(ShareSettingsService.class);
         client = mock(ReactiveExtensionClient.class);
+        protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
         endpoint = new ShareConsoleEndpoint(
             shareLinkService,
             mock(ShareStatsService.class),
@@ -67,7 +72,7 @@ class ShareConsoleEndpointTest {
             mock(ShareZipService.class),
             shareSettingsService,
             client,
-            mock(cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry.class));
+            protectedAttachmentRegistry);
         when(shareSettingsService.current()).thenReturn(
             new ShareSettingsService.PrefixState("share", null, "share", true));
     }
@@ -254,5 +259,100 @@ class ShareConsoleEndpointTest {
         // appendItems 内部负责精确清理；endpoint 不得再无条件删除已上传附件
         verify(attachmentUploadService, never()).cleanup(anyList());
         verify(attachmentUploadService, never()).deleteAttachment(anyString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsRollsBackUploadedBatchWhenLaterUploadFails() {
+        var link = new ShareLink();
+        var metadata = new Metadata();
+        metadata.setName("share01");
+        link.setMetadata(metadata);
+        link.getSpec().setTitle("标题");
+        when(shareLinkService.findByName("share01")).thenReturn(Mono.just(link));
+
+        var okFile = mock(FilePart.class);
+        when(okFile.filename()).thenReturn("a.png");
+        when(okFile.headers()).thenReturn(new HttpHeaders());
+        when(okFile.content()).thenReturn(Flux.empty());
+        var badFile = mock(FilePart.class);
+        when(badFile.filename()).thenReturn("b.png");
+        when(badFile.headers()).thenReturn(new HttpHeaders());
+        when(badFile.content()).thenReturn(Flux.empty());
+        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
+        parts.add("files", okFile);
+        parts.add("files", badFile);
+
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        when(request.multipartData()).thenReturn(Mono.just(parts));
+
+        var attachment = new Attachment();
+        var attMetadata = new Metadata();
+        attMetadata.setName("att-1");
+        attachment.setMetadata(attMetadata);
+        attachment.setSpec(new Attachment.AttachmentSpec());
+        attachment.getSpec().setSize(3L);
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.just(attachment));
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
+            any(Flux.class), any())).thenReturn(Mono.error(
+                new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "类型不匹配")));
+        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(true));
+
+        var response = endpoint.uploadItems(request);
+
+        assertThrows(ResponseStatusException.class, response::block);
+        // 上传阶段失败：只回滚本批次已上传附件，appendItems 从未执行
+        verify(attachmentUploadService).deleteAttachment("att-1");
+        verify(protectedAttachmentRegistry).unprotect("att-1", "share01");
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsKeepsProtectionWhenRollbackDeleteFails() {
+        var link = new ShareLink();
+        var metadata = new Metadata();
+        metadata.setName("share01");
+        link.setMetadata(metadata);
+        link.getSpec().setTitle("标题");
+        when(shareLinkService.findByName("share01")).thenReturn(Mono.just(link));
+
+        var okFile = mock(FilePart.class);
+        when(okFile.filename()).thenReturn("a.png");
+        when(okFile.headers()).thenReturn(new HttpHeaders());
+        when(okFile.content()).thenReturn(Flux.empty());
+        var badFile = mock(FilePart.class);
+        when(badFile.filename()).thenReturn("b.png");
+        when(badFile.headers()).thenReturn(new HttpHeaders());
+        when(badFile.content()).thenReturn(Flux.empty());
+        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
+        parts.add("files", okFile);
+        parts.add("files", badFile);
+
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        when(request.multipartData()).thenReturn(Mono.just(parts));
+
+        var attachment = new Attachment();
+        var attMetadata = new Metadata();
+        attMetadata.setName("att-1");
+        attachment.setMetadata(attMetadata);
+        attachment.setSpec(new Attachment.AttachmentSpec());
+        attachment.getSpec().setSize(3L);
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.just(attachment));
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
+            any(Flux.class), any())).thenReturn(Mono.error(
+                new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "类型不匹配")));
+        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(false));
+
+        var response = endpoint.uploadItems(request);
+
+        assertThrows(ResponseStatusException.class, response::block);
+        verify(attachmentUploadService).deleteAttachment("att-1");
+        // 删除失败时保持保护，避免直链泄露
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
     }
 }

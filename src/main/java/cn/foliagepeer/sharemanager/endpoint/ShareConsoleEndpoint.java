@@ -21,6 +21,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -294,11 +297,59 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                     itemPath, size);
                             }));
                     }
-                    // 失败清理由 appendItems 内部负责（重读 spec，只删未提交项），此处不得再无条件 cleanup
-                    return Flux.concat(saves).collectList()
-                        .flatMap(items -> shareLinkService.appendItems(name, items));
+                    var uploadedNames = new ArrayList<String>();
+                    var appendStarted = new AtomicBoolean(false);
+                    return Flux.concat(saves)
+                        .doOnNext(item -> uploadedNames.add(item.getAttachmentName()))
+                        .collectList()
+                        .flatMap(items -> {
+                            appendStarted.set(true);
+                            return shareLinkService.appendItems(name, items);
+                        })
+                        .onErrorResume(e -> {
+                            if (appendStarted.get()) {
+                                // appendItems 内部已按「重读 spec、只删未提交项」清理，此处不得重复删除
+                                return Mono.error(e);
+                            }
+                            return rollbackUploaded(name, uploadedNames).then(Mono.error(e));
+                        });
                 }))
             .flatMap(this::respond);
+    }
+
+    /**
+     * 回滚本批次已上传但从未提交到 ShareLink 的附件。
+     *
+     * <p>appendItems 未被调用，本批次条目必然未写入 spec；仍重读一次以防御并发写入。
+     */
+    private Mono<Void> rollbackUploaded(String shareName, List<String> attachmentNames) {
+        if (attachmentNames.isEmpty()) {
+            return Mono.empty();
+        }
+        return shareLinkService.findByName(shareName)
+            .map(link -> {
+                var items = link.getSpec().getItems();
+                var referenced = items == null ? Set.<String>of()
+                    : items.stream()
+                        .map(ShareLink.Item::getAttachmentName)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toSet());
+                return attachmentNames.stream()
+                    .filter(name -> !referenced.contains(name))
+                    .toList();
+            })
+            .defaultIfEmpty(attachmentNames)
+            // 分享不存在或读取失败：本批次必然未提交，全部回滚
+            .onErrorResume(e -> Mono.just(attachmentNames))
+            .flatMap(orphans -> Flux.fromIterable(orphans)
+                .concatMap(name -> attachmentUploadService.deleteAttachment(name)
+                    .doOnNext(deleted -> {
+                        if (Boolean.TRUE.equals(deleted)) {
+                            protectedAttachmentRegistry.unprotect(name, shareName);
+                        }
+                    })
+                    .then())
+                .then());
     }
 
     private Mono<ServerResponse> unzipItems(ServerRequest request) {

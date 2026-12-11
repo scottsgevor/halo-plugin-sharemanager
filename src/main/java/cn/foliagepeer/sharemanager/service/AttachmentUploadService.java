@@ -12,14 +12,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import reactor.core.Exceptions;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 import run.halo.app.core.extension.attachment.Attachment;
+import run.halo.app.core.extension.attachment.Constant;
 import run.halo.app.core.extension.attachment.Group;
 import run.halo.app.core.extension.service.AttachmentService;
 import run.halo.app.extension.ListOptions;
@@ -38,6 +41,14 @@ public class AttachmentUploadService {
     public static final String GROUP_PREFIX = "share-";
 
     private static final Duration ORPHAN_MIN_AGE = Duration.ofHours(24);
+
+    /** 仅对创建时间在该窗口内的附件等待 finalizer：更早的附件 reconciler 早已处理完。 */
+    private static final Duration RECENT_WINDOW = Duration.ofSeconds(60);
+
+    /** finalizer 轮询的超时与间隔；非 final 便于测试注入缩短等待。 */
+    private Duration finalizerWaitTimeout = Duration.ofSeconds(3);
+
+    private Duration finalizerPollInterval = Duration.ofMillis(150);
 
     /** 存储文件名随机前缀长度：字符集 34 个，16 位约 81 bit 熵，无法枚举。 */
     private static final int STORAGE_PREFIX_LENGTH = 16;
@@ -170,7 +181,8 @@ public class AttachmentUploadService {
     }
 
     /**
-     * 删除单个 UPLOADED 附件（reconciler finalizer 级联删除物理文件）。
+     * 删除单个 UPLOADED 附件。刚上传的附件 reconciler 可能尚未落库 finalizer，
+     * 需等待 finalizer 出现后再删，否则记录先消失而物理文件残留。
      *
      * @return true 表示删除成功或附件本就不存在；false 表示删除失败
      */
@@ -178,8 +190,10 @@ public class AttachmentUploadService {
         if (!StringUtils.hasText(attachmentName)) {
             return Mono.just(false);
         }
-        return Mono.defer(() -> client.fetch(Attachment.class, attachmentName)
-                .flatMap(client::delete)
+        return Mono.defer(() -> awaitFinalizer(attachmentName)
+                .flatMap(ready -> ready
+                    ? client.fetch(Attachment.class, attachmentName).flatMap(client::delete)
+                    : deleteWithResourceCleanup(attachmentName))
                 .map(deleted -> true)
                 .defaultIfEmpty(true))
             .onErrorResume(e -> {
@@ -188,10 +202,93 @@ public class AttachmentUploadService {
             });
     }
 
-    /** 清理本批次已上传但未写入分享的附件（失败回滚）。 */
+    /**
+     * finalizer 未就绪时轮询等待；超时返回 false 走降级删除。
+     * 附件已消失视为就绪（后续删除链以空完成收尾）。
+     */
+    private Mono<Boolean> awaitFinalizer(String attachmentName) {
+        return client.fetch(Attachment.class, attachmentName)
+            .map(AttachmentUploadService::needsFinalizerWait)
+            .defaultIfEmpty(false)
+            .flatMap(needWait -> {
+                if (!needWait) {
+                    return Mono.just(true);
+                }
+                return Flux.interval(Duration.ZERO, finalizerPollInterval)
+                    .flatMap(tick -> client.fetch(Attachment.class, attachmentName)
+                        .map(AttachmentUploadService::hasFinalizer)
+                        .defaultIfEmpty(true))
+                    .filter(Boolean::booleanValue)
+                    .next()
+                    .timeout(finalizerWaitTimeout, Mono.just(false))
+                    .defaultIfEmpty(false);
+            });
+    }
+
+    private static boolean needsFinalizerWait(Attachment attachment) {
+        var metadata = attachment.getMetadata();
+        if (metadata == null || metadata.getCreationTimestamp() == null) {
+            // 仅 mock 场景缺少创建时间，跳过等待
+            return false;
+        }
+        if (hasFinalizer(attachment)) {
+            return false;
+        }
+        return metadata.getCreationTimestamp().isAfter(Instant.now().minus(RECENT_WINDOW));
+    }
+
+    private static boolean hasFinalizer(Attachment attachment) {
+        var metadata = attachment.getMetadata();
+        if (metadata == null || metadata.getFinalizers() == null) {
+            return false;
+        }
+        return metadata.getFinalizers().contains(Constant.FINALIZER_NAME);
+    }
+
+    /**
+     * finalizer 超时未就绪时的降级：先让存储策略 handler 删除底层文件（local 与对象存储一致），
+     * 再删记录。行为对齐 AttachmentReconciler#cleanUpResources。
+     */
+    private Mono<Attachment> deleteWithResourceCleanup(String attachmentName) {
+        return client.fetch(Attachment.class, attachmentName)
+            .flatMap(attachment -> attachmentService.delete(attachment)
+                .onErrorResume(AttachmentUploadService::isExtensionNotFound, e -> {
+                    log.warn("跳过清理附件资源 {}: {}，仍删除记录",
+                        attachmentName, e.getMessage());
+                    return Mono.empty();
+                })
+                // 删记录前重新 fetch：清理期间 reconciler 可能已写入新 version 或补上 finalizer；
+                // 只重试「重取 + 删除」，attachmentService.delete 不参与重试
+                .then(client.fetch(Attachment.class, attachmentName)
+                    .flatMap(client::delete)
+                    .retryWhen(Retry.backoff(3, Duration.ofMillis(100))
+                        .filter(e -> e instanceof OptimisticLockingFailureException))))
+            .doOnNext(deleted -> log.error(
+                "附件 {} 的 finalizer 超时未就绪，已降级为清理存储资源后删除记录",
+                attachmentName));
+    }
+
+    /** ExtensionNotFoundException 位于 Halo application 模块，不在插件编译期 classpath，按类型名判定。 */
+    private static boolean isExtensionNotFound(Throwable e) {
+        return "ExtensionNotFoundException".equals(Exceptions.unwrap(e).getClass().getSimpleName());
+    }
+
+    /**
+     * 清理本批次已上传但未写入分享的附件（失败回滚）。
+     * 删除成功才移出保护索引；label 缺失时不 unprotect，保持 fail-closed。
+     */
     public Mono<Void> cleanup(List<Attachment> attachments) {
         return Flux.fromIterable(attachments)
-            .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
+            .concatMap(attachment -> {
+                var attachmentName = attachment.getMetadata().getName();
+                var shareName = shareNameOf(attachment);
+                return deleteAttachment(attachmentName)
+                    .doOnNext(deleted -> {
+                        if (Boolean.TRUE.equals(deleted) && shareName != null) {
+                            protectedAttachmentRegistry.unprotect(attachmentName, shareName);
+                        }
+                    });
+            })
             .collectList()
             .doOnNext(results -> logCleanupResult("清理回滚附件", results))
             .then();
