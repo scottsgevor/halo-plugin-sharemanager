@@ -86,12 +86,14 @@ case "$setup_code" in
   *) cat "$TMP_DIR/setup.json" >&2 || true; fail "系统初始化失败 HTTP $setup_code" ;;
 esac
 
-# Halo 2.27 登录密码需用 /login/public-key 的 RSA 公钥（RSA/ECB/PKCS1Padding）加密后再 Base64
-curl -sS -c "$COOKIE" "$BASE/login" -o /dev/null
+# Halo 2.27 登录密码需用登录页内嵌的 RSA 公钥（RSA/ECB/PKCS1Padding）加密后再 Base64
+LOGIN_HTML=$(curl -sS -c "$COOKIE" "$BASE/login")
 XSRF=$(awk '$6=="XSRF-TOKEN"{print $7}' "$COOKIE" | tail -1)
 [ -n "$XSRF" ] || fail "未获取到 XSRF-TOKEN"
-PUBKEY_B64=$(curl -sS "$BASE/login/public-key" | json_get base64Format)
-[ -n "$PUBKEY_B64" ] || fail "未获取到登录公钥"
+PUBKEY_B64=$(printf '%s' "$LOGIN_HTML" \
+  | grep -o 'const publicKey = "[^"]*"' | head -1 \
+  | sed 's/^const publicKey = "//;s/"$//')
+[ -n "$PUBKEY_B64" ] || fail "登录页未包含公钥"
 printf '%s' "$PUBKEY_B64" | base64 -d > "$TMP_DIR/pub.der"
 openssl pkey -pubin -inform DER -in "$TMP_DIR/pub.der" -out "$TMP_DIR/pub.pem" 2>/dev/null \
   || fail "公钥格式转换失败"
