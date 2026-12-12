@@ -581,16 +581,22 @@
   async function probeAndDownload(event, link) {
     event.preventDefault();
     // HEAD 探测可下载性：HEAD 不计入下载统计（Range: bytes=0-0 会被计为一次下载）
+    // redirect: 'manual' 避免跟随对象存储（S3/OSS 等）预签名 GET 链接的 302 跳转：
+    // 预签名 GET URL 拒绝 HEAD 并返回 403，会导致误判提取码过期并锁死视图。
     var controller = window.AbortController ? new AbortController() : null;
     var resp;
     try {
       resp = await fetch(link.href, controller
-        ? { method: 'HEAD', signal: controller.signal }
-        : { method: 'HEAD' });
+        ? { method: 'HEAD', redirect: 'manual', signal: controller.signal }
+        : { method: 'HEAD', redirect: 'manual' });
       if (controller) {
         controller.abort();
       }
     } catch (e) {
+      window.location.href = link.href;
+      return;
+    }
+    if (resp.type === 'opaqueredirect' || (resp.status >= 300 && resp.status < 400)) {
       window.location.href = link.href;
       return;
     }
