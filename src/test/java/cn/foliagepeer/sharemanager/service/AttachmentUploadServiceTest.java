@@ -500,6 +500,7 @@ class AttachmentUploadServiceTest {
         var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(1));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
 
         var count = service.cleanupOrphanAttachments().block();
 
@@ -513,6 +514,7 @@ class AttachmentUploadServiceTest {
         var a1 = orphanCandidate("att-a", "shareGone");
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
 
         var count = service.cleanupOrphanAttachments().block();
 
