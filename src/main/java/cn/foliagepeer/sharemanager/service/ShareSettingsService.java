@@ -197,6 +197,11 @@ public class ShareSettingsService {
         applySettings(settings);
     }
 
+    /** ConfigMap 被删除/重建后重置版本门控，使重建的低版本配置仍可生效。 */
+    public synchronized void resetAppliedVersion() {
+        appliedVersion.set(Long.MIN_VALUE);
+    }
+
     public PrefixState current() {
         return state.get();
     }

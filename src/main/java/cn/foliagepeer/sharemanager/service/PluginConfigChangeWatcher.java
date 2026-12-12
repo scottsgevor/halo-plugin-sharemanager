@@ -36,15 +36,21 @@ public class PluginConfigChangeWatcher implements Watcher {
     }
 
     /**
-     * ConfigMap 被删除时保持最后已知设置，不重置为默认。
+     * ConfigMap 被删除时保持最后已知设置，不重置为默认；同时重置版本门控，
+     * 使 PluginReconciler 重建的低版本 ConfigMap 能被 {@link #onAdd} 正常应用。
      *
-     * <p>重置会把 sharePrefix 回退到默认值、attachmentPolicyName 置空，导致自定义前缀的
-     * 现存分享链接全部 404、上传全部 400。删除插件 ConfigMap 不是受支持的操作；Halo 的
-     * PluginReconciler 通常会重建它，届时 {@link #onAdd} 会触发刷新。
+     * <p>重置设置会把 sharePrefix 回退到默认值、attachmentPolicyName 置空，导致自定义前缀的
+     * 现存分享链接全部 404、上传全部 400，所以这里只重置版本号、不触碰当前值。
      */
     @Override
     public void onDelete(Extension extension) {
-        // 有意不调用 applyConfigMap：保持最后已知值
+        if (disposed || !(extension instanceof ConfigMap configMap)) {
+            return;
+        }
+        if (!configMapName.equals(configMap.getMetadata().getName())) {
+            return;
+        }
+        shareSettingsService.resetAppliedVersion();
     }
 
     private void applyIfMine(Extension extension) {

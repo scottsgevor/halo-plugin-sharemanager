@@ -417,6 +417,18 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapAfterResetAppliesLowerVersion() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(19L, "{\"sharePrefix\":\"pub\"}"));
+        service.resetAppliedVersion();
+        service.applyConfigMap(configMapWithVersion(2L, "{\"sharePrefix\":\"latest\"}"));
+
+        assertEquals("latest", service.currentPrefix());
+    }
+
+    @Test
     void applyConfigMapWithNullVersionAlwaysApplies() {
         var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
             mock(ReactiveExtensionClient.class));

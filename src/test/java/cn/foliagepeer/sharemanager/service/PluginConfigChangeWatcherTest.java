@@ -67,11 +67,23 @@ class PluginConfigChangeWatcherTest {
     }
 
     @Test
-    void onDeleteKeepsLastKnownSettings() {
+    void onDeleteResetsVersionForOwnConfigMapButKeepsSettings() {
         var settings = mock(ShareSettingsService.class);
         var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
 
         watcher.onDelete(configMap("sharemanager-config", "{\"sharePrefix\":\"share\"}"));
+
+        verify(settings).resetAppliedVersion();
+        verify(settings, never()).applyConfigMap(any());
+    }
+
+    @Test
+    void onDeleteIgnoresOtherConfigMapAndNonConfigMap() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+
+        watcher.onDelete(configMap("other-config", "{}"));
+        watcher.onDelete(mock(Extension.class));
 
         verifyNoInteractions(settings);
     }
