@@ -292,30 +292,64 @@ S3_JSON=$(curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks" \
   -H 'Content-Type: application/json' \
   -d '{"title":"中断测试","description":null,"passwordEnabled":false,"expiresAt":null,"enabled":true}')
 S3=$(printf '%s' "$S3_JSON" | json_get name)
-dd if=/dev/zero of="$TMP_DIR/large.bin" bs=1M count=8 2>/dev/null
-# 回环传输极快：限速 + max-time 确保在第二个（大）文件传输途中掐断
-curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks/$S3/upload" \
-  -F "files=@$TMP_DIR/tiny.png;filename=abort-a.png" -F 'paths=abort-a.png' \
-  -F "files=@$TMP_DIR/large.bin;filename=abort-b.png" -F 'paths=abort-b.png' \
-  --limit-rate 200k --max-time 1 -o /dev/null || true
-LEFTOVER=1
-for _ in $(seq 1 20); do
-  ATT_LIST=$(curl -sS -b "$COOKIE" \
-    "$BASE/apis/storage.halo.run/v1alpha1/attachments?page=0&size=100&sort=metadata.creationTimestamp,desc" \
-    || true)
-  LEFTOVER=$(printf '%s' "$ATT_LIST" | python3 -c 'import json,sys
+
+# 36MB 在回环上约几十毫秒传完：去掉限速后 --max-time 掐断的是服务端处理阶段
+# （顺序 attachmentService.upload + tagAttachment），不是请求体传输。
+make_abort_files() { # $1=文件数
+  rm -f "$TMP_DIR"/abortprobe-* 2>/dev/null || true
+  for i in $(seq 1 "$1"); do
+    dd if=/dev/zero of="$TMP_DIR/abortprobe-$i.png" bs=1M count=3 2>/dev/null
+  done
+}
+labeled_attachment_count() {
+  curl -sS -b "$COOKIE" \
+    "$BASE/apis/storage.halo.run/v1alpha1/attachments?page=0&size=200&sort=metadata.creationTimestamp,desc" \
+    | python3 -c 'import json,sys
 name = sys.argv[1]
 items = json.load(sys.stdin).get("items", [])
-left = [i.get("metadata", {}).get("name") for i in items
-        if (i.get("metadata", {}).get("labels") or {}).get(
-            "sharemanager.foliagepeer.cn/share-attachment") == name]
-print(len(left))' "$S3" 2>/dev/null || echo 1)
+print(sum(1 for i in items
+          if (i.get("metadata", {}).get("labels") or {}).get(
+              "sharemanager.foliagepeer.cn/share-attachment") == name))' "$S3" 2>/dev/null || echo 0
+}
+run_interrupt_probe() { # $1=文件数 $2=max-time 秒
+  make_abort_files "$1"
+  local args=() max_seen=0 seen
+  for i in $(seq 1 "$1"); do
+    args+=(-F "files=@$TMP_DIR/abortprobe-$i.png;filename=abortprobe-$i.png;type=image/png" \
+           -F "paths=abortprobe-$i.png")
+  done
+  curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks/$S3/upload" "${args[@]}" \
+    --max-time "$2" -o /dev/null &
+  local pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    seen=$(labeled_attachment_count)
+    [ "$seen" -gt "$max_seen" ] && max_seen=$seen
+    sleep 0.1
+  done
+  wait "$pid" || true
+  seen=$(labeled_attachment_count)
+  [ "$seen" -gt "$max_seen" ] && max_seen=$seen
+  echo "中断测试观测: files=$1 max-time=$2 max_seen=$max_seen"
+  [ "$max_seen" -gt 0 ]
+}
+if ! run_interrupt_probe 12 0.7; then
+  echo "中断测试无效：未观察到服务端处理阶段，重试 20 文件 / max-time 1.0" >&2
+  run_interrupt_probe 20 1.0 || fail "中断测试无效：两次均未进入服务端处理阶段"
+fi
+LEFTOVER=1
+for _ in $(seq 1 20); do
+  LEFTOVER=$(labeled_attachment_count)
   [ "$LEFTOVER" = 0 ] && break
   sleep 0.5
 done
 [ "$LEFTOVER" = 0 ] || fail "中断上传后仍有 $LEFTOVER 个游离附件"
 S3_DETAIL=$(curl -sS -b "$COOKIE" "$CONSOLE_API/sharelinks/$S3")
 S3_COUNT=$(printf '%s' "$S3_DETAIL" | json_get itemCount)
-[ "$S3_COUNT" = 0 ] || fail "中断上传后 itemCount 应为 0，实际 $S3_COUNT"
+[ "$S3_COUNT" = 0 ] || fail "中断上传后 itemCount 应为 0，实际 $S3_COUNT（若中断过早，调大文件数或缩短 max-time）"
+[ -d "$UPLOAD_DIR" ] || fail "上传目录不存在：$UPLOAD_DIR"
+if find "$UPLOAD_DIR" -name '*-abortprobe-*' -print -quit 2>/dev/null | grep -q .; then
+  find "$UPLOAD_DIR" -name '*-abortprobe-*' >&2 || true
+  fail "中断上传后仍有 abortprobe 磁盘残留"
+fi
 
 echo 'SMOKE OK'

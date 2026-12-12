@@ -40,7 +40,9 @@ test.describe('share page: extraction code flow', () => {
     await expect(page.locator('.file')).toHaveCount(1)
 
     const downloadPromise = page.waitForEvent('download')
-    await page.getByText('下载').first().click()
-    expect(await (await downloadPromise).path()).toBeTruthy()
+    await page.locator('.file').getByText('下载', { exact: true }).first().click()
+    const download = await downloadPromise
+    expect(download.suggestedFilename()).toBe('secret.png')
+    expect(await download.path()).toBeTruthy()
   })
 })
