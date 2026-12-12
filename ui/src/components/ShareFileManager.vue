@@ -79,7 +79,10 @@ async function doUpload(files: File[], paths: string[]) {
       if (controller.signal.aborted) {
         break
       }
-      progressLabel.value = `正在上传 ${doneFiles.value}/${totalFiles.value} 个文件…`
+      const start = doneFiles.value + 1
+      const end = doneFiles.value + batch.files.length
+      const range = start === end ? `第 ${start} 个` : `第 ${start}-${end} 个`
+      progressLabel.value = `已完成 ${doneFiles.value}/${totalFiles.value}，正在上传${range}…`
       await uploadFiles(
         props.shareName,
         batch.files,
