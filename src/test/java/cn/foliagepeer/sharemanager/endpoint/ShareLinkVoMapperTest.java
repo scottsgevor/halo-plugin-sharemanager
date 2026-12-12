@@ -50,6 +50,7 @@ class ShareLinkVoMapperTest {
         uploaded.setAttachmentName("att-1");
         uploaded.setPolicyName("default-policy");
         var reference = item("i2", null);
+        reference.setSourceType(null);
         var link = link("share01", List.of(uploaded, reference));
 
         var vo = mapper.toDetailVo(link, ShareLinkVoMapper.emptyStat(), null);
