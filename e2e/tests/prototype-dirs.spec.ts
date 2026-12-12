@@ -2,10 +2,10 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 import {
   createShare,
   deleteShare,
-  loginApi,
+  openApi,
   readPrefix,
   shareUrl,
-  uploadFile,
+  uploadPng,
   type E2eShare,
 } from './utils'
 
@@ -15,16 +15,16 @@ test.describe('share page: prototype directory names', () => {
   let prefix: string
 
   test.beforeAll(async ({ playwright }) => {
-    api = await loginApi(playwright)
+    api = await openApi(playwright)
     prefix = await readPrefix(api)
     share = await createShare(api, { title: 'E2E 原型目录' })
     for (const path of [
-      'constructor/a.txt',
-      'toString/b.txt',
-      '__proto__/c.txt',
-      'root.txt',
+      'constructor/a.png',
+      'toString/b.png',
+      '__proto__/c.png',
+      'root.png',
     ]) {
-      await uploadFile(api, share.name, path, `content of ${path}`)
+      await uploadPng(api, share.name, path)
     }
   })
 
@@ -39,7 +39,7 @@ test.describe('share page: prototype directory names', () => {
     await expect(page.locator('summary', { hasText: 'constructor/' })).toBeVisible()
     await expect(page.locator('summary', { hasText: 'toString/' })).toBeVisible()
     await expect(page.locator('summary', { hasText: '__proto__/' })).toBeVisible()
-    await expect(page.getByText('root.txt')).toBeVisible()
+    await expect(page.getByText('root.png')).toBeVisible()
 
     const downloadPromise = page.waitForEvent('download')
     await page.getByText('下载').first().click()

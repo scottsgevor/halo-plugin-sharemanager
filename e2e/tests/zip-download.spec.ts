@@ -2,10 +2,10 @@ import { expect, test, type APIRequestContext } from '@playwright/test'
 import {
   createShare,
   deleteShare,
-  loginApi,
+  openApi,
   readPrefix,
   shareUrl,
-  uploadFile,
+  uploadPng,
   type E2eShare,
 } from './utils'
 
@@ -15,11 +15,11 @@ test.describe('share page: zip download', () => {
   let prefix: string
 
   test.beforeAll(async ({ playwright }) => {
-    api = await loginApi(playwright)
+    api = await openApi(playwright)
     prefix = await readPrefix(api)
     share = await createShare(api, { title: 'E2E ZIP' })
-    await uploadFile(api, share.name, 'zip-a.txt', 'zip content a')
-    await uploadFile(api, share.name, 'zip-b.txt', 'zip content b')
+    await uploadPng(api, share.name, 'zip-a.png')
+    await uploadPng(api, share.name, 'zip-b.png')
   })
 
   test.afterAll(async () => {

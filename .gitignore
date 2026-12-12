@@ -22,3 +22,4 @@ workplace/
 # OS / logs
 .DS_Store
 *.log
+e2e/.auth/

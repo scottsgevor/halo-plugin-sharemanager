@@ -3,10 +3,10 @@ import {
   createShare,
   deleteShare,
   downloadCount,
-  loginApi,
+  openApi,
   readPrefix,
   shareUrl,
-  uploadFile,
+  uploadPng,
   type E2eShare,
 } from './utils'
 
@@ -16,10 +16,10 @@ test.describe('share page: download statistics', () => {
   let prefix: string
 
   test.beforeAll(async ({ playwright }) => {
-    api = await loginApi(playwright)
+    api = await openApi(playwright)
     prefix = await readPrefix(api)
     share = await createShare(api, { title: 'E2E 统计' })
-    await uploadFile(api, share.name, 'count.txt', 'count me once')
+    await uploadPng(api, share.name, 'count.png')
   })
 
   test.afterAll(async () => {
