@@ -438,6 +438,39 @@ class ShareConsoleEndpointTest {
     }
 
     @Test
+    void importDeduplicatesRepeatedNames() {
+        var attachment = attachment("att-1");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        var response = endpoint.importAttachments(
+            importRequest(List.of("att-1", "att-1")));
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        verify(shareLinkService).appendItems(eq("share01"),
+            argThat(items -> items.size() == 1));
+        verify(protectedAttachmentRegistry).protect(attachment,
+            ShareLink.SourceType.ATTACHMENT, "share01");
+    }
+
+    @Test
+    void importRejectsMoreThanHundredNames() {
+        var names = java.util.stream.IntStream.rangeClosed(1, 101)
+            .mapToObj(i -> "att-" + i)
+            .toList();
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> endpoint.importAttachments(importRequest(names)).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        assertTrue(error.getReason() != null && error.getReason().contains("100"));
+        verify(client, never()).fetch(eq(Attachment.class), anyString());
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+    }
+
+    @Test
     void importProtectsOnlyAfterAppendSucceeds() {
         var a1 = attachment("att-1");
         var a2 = attachment("att-2");

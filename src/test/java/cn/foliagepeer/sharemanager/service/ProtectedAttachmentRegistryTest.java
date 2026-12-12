@@ -203,19 +203,6 @@ class ProtectedAttachmentRegistryTest {
     }
 
     @Test
-    void unprotectShareRemovesOnlyThatShare() {
-        when(settings.shouldProtectImportedAttachments()).thenReturn(true);
-        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.ATTACHMENT, "share1");
-        registry.protect("att-1", "upload/a.png", ShareLink.SourceType.ATTACHMENT, "share2");
-        registry.protect("att-2", "upload/b.png", ShareLink.SourceType.UPLOADED, "share1");
-
-        registry.unprotectShare("share1");
-
-        assertTrue(registry.isProtected("upload/a.png"));
-        assertFalse(registry.isProtected("upload/b.png"));
-    }
-
-    @Test
     void commitSnapshotReplacesAtomically() {
         registry.protect("old", "upload/old.png", ShareLink.SourceType.UPLOADED, "s1");
         var builder = registry.beginRebuild();

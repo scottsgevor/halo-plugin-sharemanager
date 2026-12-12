@@ -370,11 +370,15 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         .filter(Objects::nonNull)
                         .map(String::trim)
                         .filter(s -> !s.isEmpty())
-                        .limit(100)
+                        .distinct()
                         .toList();
                 if (names.isEmpty()) {
                     return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "请选择要导入的附件"));
+                }
+                if (names.size() > 100) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "一次最多导入 100 个附件"));
                 }
                 // 全批校验：此处不登记保护索引；任一条目不通过即整体 400
                 return Flux.fromIterable(names)
