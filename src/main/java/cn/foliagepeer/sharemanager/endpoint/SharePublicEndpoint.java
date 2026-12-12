@@ -264,8 +264,9 @@ public class SharePublicEndpoint implements CustomEndpoint {
                         "文件已丢失"));
                 }
                 if (!head && plan.present() && (plan.malformed()
-                    || plan.ranges().stream().noneMatch(range -> isSatisfiable(range, size)))) {
-                    // 无任何可满足区段：显式返回 416 并给出资源大小（RFC 9110 建议项）
+                    || plan.ranges().stream().anyMatch(range -> !isSatisfiable(range, size)))) {
+                    // 与 WebFlux 写出层一致：任一段越界即整体 416；
+                    // 显式给出资源大小（RFC 9110 建议项），且在计数前返回
                     return ServerResponse.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
                         .header(HttpHeaders.CONTENT_RANGE, "bytes */" + size)
                         .header(HttpHeaders.CACHE_CONTROL, "no-store")
