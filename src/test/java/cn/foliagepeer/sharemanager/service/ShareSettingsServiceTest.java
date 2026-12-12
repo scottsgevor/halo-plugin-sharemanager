@@ -60,8 +60,8 @@ class ShareSettingsServiceTest {
         var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
         assertEquals("public/share", saved.get("sharePrefix").asString());
         assertEquals("new-policy", saved.get("attachmentPolicyName").asString());
-        // 缓存来自 refresh()（settingFetcher 单一数据源），而非直接 set
-        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        // 写入路径直接应用 client.update 返回的 ConfigMap，不经过 fetcher
+        verify(fetcher, never()).fetch(anyString(), any());
         assertEquals("new-policy", service.currentAttachmentPolicyName());
     }
 
@@ -84,7 +84,7 @@ class ShareSettingsServiceTest {
         var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
         assertEquals("share", saved.get("sharePrefix").asString());
         assertEquals("", saved.get("attachmentPolicyName").asString());
-        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        verify(fetcher, never()).fetch(anyString(), any());
         assertNull(service.currentAttachmentPolicyName());
     }
 
@@ -194,8 +194,7 @@ class ShareSettingsServiceTest {
         verify(client, times(1)).update(captor.capture());
         var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
         assertFalse(saved.get("deleteShareAttachments").asBoolean());
-        verify(fetcher, times(1)).fetch("basic",
-            ShareSettingsService.BasicSettings.class);
+        verify(fetcher, never()).fetch(anyString(), any());
     }
 
     @Test
@@ -218,8 +217,7 @@ class ShareSettingsServiceTest {
         var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
         assertEquals("default-policy", saved.get("attachmentPolicyName").asString());
         assertFalse(saved.get("deleteShareAttachments").asBoolean());
-        verify(fetcher, times(1)).fetch("basic",
-            ShareSettingsService.BasicSettings.class);
+        verify(fetcher, never()).fetch(anyString(), any());
     }
 
     @Test
@@ -263,41 +261,18 @@ class ShareSettingsServiceTest {
     }
 
     @Test
-    void updateBasicSettingsFailsWhenRefreshErrors() {
+    void updateBasicSettingsAppliesWrittenConfigMapWithoutFetcher() {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var client = mock(ReactiveExtensionClient.class);
         var service = new ShareSettingsService(fetcher, client);
         stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
         when(client.update(any(ConfigMap.class)))
             .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
-            .thenReturn(Mono.error(new RuntimeException("read failed")));
 
-        var error = assertThrows(ResponseStatusException.class,
-            () -> service.updateBasicSettings(Map.of("deleteShareAttachments", false))
-                .block());
+        service.updateBasicSettings(Map.of("deleteShareAttachments", false)).block();
 
-        assertEquals(500, error.getStatusCode().value());
-        verify(client, times(1)).update(any(ConfigMap.class));
-    }
-
-    @Test
-    void updateBasicSettingsFailsWhenRefreshReturnsEmpty() {
-        var fetcher = mock(ReactiveSettingFetcher.class);
-        var client = mock(ReactiveExtensionClient.class);
-        var service = new ShareSettingsService(fetcher, client);
-        stubPluginConfig(client, "{\"sharePrefix\":\"share\"}");
-        when(client.update(any(ConfigMap.class)))
-            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
-            .thenReturn(Mono.empty());
-
-        var error = assertThrows(ResponseStatusException.class,
-            () -> service.updateBasicSettings(Map.of("deleteShareAttachments", false))
-                .block());
-
-        assertEquals(500, error.getStatusCode().value());
-        verify(client, times(1)).update(any(ConfigMap.class));
+        assertFalse(service.shouldDeleteShareAttachments());
+        verify(fetcher, never()).fetch(anyString(), any());
     }
 
     @Test
@@ -319,7 +294,7 @@ class ShareSettingsServiceTest {
         assertEquals("public/share", saved.get("sharePrefix").asString());
         assertEquals("default-policy", saved.get("attachmentPolicyName").asString());
         assertFalse(saved.get("deleteShareAttachments").asBoolean());
-        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        verify(fetcher, never()).fetch(anyString(), any());
         assertFalse(service.shouldDeleteShareAttachments());
     }
 
@@ -339,7 +314,7 @@ class ShareSettingsServiceTest {
         verify(client, times(1)).update(captor.capture());
         var saved = jsonMapper().readTree(captor.getValue().getData().get("basic"));
         assertTrue(saved.get("deleteShareAttachments").asBoolean());
-        verify(fetcher).fetch("basic", ShareSettingsService.BasicSettings.class);
+        verify(fetcher, never()).fetch(anyString(), any());
         assertTrue(service.shouldDeleteShareAttachments());
     }
 
@@ -420,6 +395,39 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapIgnoresStaleVersion() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(5L, "{\"sharePrefix\":\"pub\"}"));
+        service.applyConfigMap(configMapWithVersion(3L, "{\"sharePrefix\":\"old\"}"));
+
+        assertEquals("pub", service.currentPrefix());
+    }
+
+    @Test
+    void applyConfigMapAcceptsNewerVersion() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(3L, "{\"sharePrefix\":\"old\"}"));
+        service.applyConfigMap(configMapWithVersion(5L, "{\"sharePrefix\":\"pub\"}"));
+
+        assertEquals("pub", service.currentPrefix());
+    }
+
+    @Test
+    void applyConfigMapWithNullVersionAlwaysApplies() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(5L, "{\"sharePrefix\":\"pub\"}"));
+        service.applyConfigMap(configMapWithVersion(null, "{\"sharePrefix\":\"latest\"}"));
+
+        assertEquals("latest", service.currentPrefix());
+    }
+
+    @Test
     void protectImportedAttachmentsDefaultsToFalseAndReadsSetting() {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var service = new ShareSettingsService(fetcher,
@@ -459,6 +467,16 @@ class ShareSettingsServiceTest {
         service.refresh().block();
 
         assertTrue(service.trustedProxies().isEmpty());
+    }
+
+    private static ConfigMap configMapWithVersion(Long version, String basic) {
+        var configMap = new ConfigMap();
+        var metadata = new Metadata();
+        metadata.setName("sharemanager-config");
+        metadata.setVersion(version);
+        configMap.setMetadata(metadata);
+        configMap.setData(new HashMap<>(Map.of("basic", basic)));
+        return configMap;
     }
 
     private static JsonMapper jsonMapper() {

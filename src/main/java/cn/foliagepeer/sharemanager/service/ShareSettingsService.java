@@ -11,9 +11,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -28,7 +28,6 @@ import run.halo.app.core.extension.attachment.Policy;
 import run.halo.app.extension.ConfigMap;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
-import run.halo.app.plugin.PluginConfigUpdatedEvent;
 import run.halo.app.plugin.ReactiveSettingFetcher;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -76,6 +75,9 @@ public class ShareSettingsService {
     private final AtomicReference<Boolean> autoCleanOrphanAttachments =
         new AtomicReference<>(true);
 
+    /** 已应用的 ConfigMap 版本；防止并发保存与 watcher 乱序导致旧值覆盖新值。 */
+    private final AtomicLong appliedVersion = new AtomicLong(Long.MIN_VALUE);
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -100,18 +102,6 @@ public class ShareSettingsService {
                 log.warn("读取分享前缀设置失败，沿用当前值", e);
                 return Mono.empty();
             })
-            .then();
-    }
-
-    /** 严格刷新：写入成功后使用；读取失败不会被吞掉，由调用方返回 500。 */
-    private Mono<Void> refreshStrict() {
-        return refreshSettings()
-            .switchIfEmpty(Mono.error(new ResponseStatusException(
-                HttpStatus.INTERNAL_SERVER_ERROR,
-                "配置已写入，但未能重新读取设置，请重试")))
-            .onErrorMap(e -> e instanceof ResponseStatusException ? e
-                : new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
-                    "配置已写入，但刷新设置缓存失败，请重试", e))
             .then();
     }
 
@@ -171,18 +161,31 @@ public class ShareSettingsService {
         return List.copyOf(parsed);
     }
 
-    @EventListener
-    public void onPluginConfigUpdated(PluginConfigUpdatedEvent event) {
-        refresh().subscribe();
-    }
-
     /**
      * 直接按插件 ConfigMap 内容刷新内存缓存（不经过 settingFetcher 缓存）。
-     * 供 ConfigMap 变更监听调用，保证后台保存设置后无需访问分享页即可即时生效。
+     * 供 ConfigMap 变更监听与写入路径调用，保证保存设置后无需访问分享页即可即时生效。
+     *
+     * <p>synchronized 使版本门控与 applySettings 整体原子，避免旧版本通过门控后
+     * 晚于新版本写入内存。
      */
-    public void applyConfigMap(ConfigMap configMap) {
+    public synchronized void applyConfigMap(ConfigMap configMap) {
+        if (configMap == null) {
+            // 没有权威来源：保持最后已知值，与 onDelete 语义一致
+            log.debug("applyConfigMap 收到 null，保持当前设置");
+            return;
+        }
+        var version = configMap.getMetadata() == null ? null
+            : configMap.getMetadata().getVersion();
+        if (version != null) {
+            // 原子取 max 并返回旧值：version 小于旧值即为过期快照，丢弃
+            long applied = appliedVersion.getAndAccumulate(version, Math::max);
+            if (version < applied) {
+                log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）", version, applied);
+                return;
+            }
+        }
         BasicSettings settings = null;
-        var data = configMap == null ? null : configMap.getData();
+        var data = configMap.getData();
         var basic = data == null ? null : data.get("basic");
         if (StringUtils.hasText(basic)) {
             try {
@@ -242,9 +245,9 @@ public class ShareSettingsService {
      * 更新存储策略到插件设置 ConfigMap。
      *
      * <p>只覆盖 basic 组内的 attachmentPolicyName，保留 sharePrefix 等其他字段；
-     * 空字符串表示清除配置。写入后统一通过 {@link #refresh()} 从 ConfigMap
-     * 重新读取，保证缓存只有 settingFetcher 一个数据源，避免并发保存时
-     * 「直接 set」与 watcher 刷新乱序。
+     * 空字符串表示清除配置。写入后直接用 {@code client.update} 返回的最新 ConfigMap
+     * 调 {@link #applyConfigMap}，不读 settingFetcher（其缓存可能滞后于本次写入）；
+     * 版本号单调门控保证 watcher 乱序投递不会把缓存回退到旧值。
      */
     public Mono<Void> updateAttachmentPolicy(String attachmentPolicyName) {
         var value = attachmentPolicyName == null ? "" : attachmentPolicyName.trim();
@@ -271,7 +274,8 @@ public class ShareSettingsService {
 
     /**
      * 原子更新 basic 组内的多个字段：一次 ConfigMap 读改写，避免部分生效。
-     * null 条目会被忽略（不会写成空串）；写入成功后严格刷新缓存，失败则报 500。
+     * null 条目会被忽略（不会写成空串）；写入成功后用返回的 ConfigMap
+     * 直接刷新内存缓存，不再从 settingFetcher 读回。
      */
     public Mono<Void> updateBasicSettings(Map<String, Object> fields) {
         if (fields == null || fields.isEmpty()) {
@@ -289,7 +293,9 @@ public class ShareSettingsService {
         return Mono.defer(() -> writeBasicFields(effective))
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
                 .filter(ShareSettingsService::isWriteConflict))
-            .then(Mono.defer(this::refreshStrict));
+            // 直接用写入返回的最新 ConfigMap 刷新缓存，不经 settingFetcher（其缓存可能滞后于本次写入）
+            .doOnNext(this::applyConfigMap)
+            .then();
     }
 
     private static boolean isWriteConflict(Throwable e) {
@@ -300,7 +306,7 @@ public class ShareSettingsService {
         return simpleName.contains("Conflict") || simpleName.contains("AlreadyExists");
     }
 
-    private Mono<Void> writeBasicFields(Map<String, Object> fields) {
+    private Mono<ConfigMap> writeBasicFields(Map<String, Object> fields) {
         return client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
             .switchIfEmpty(Mono.error(new ResponseStatusException(
                 HttpStatus.INTERNAL_SERVER_ERROR, "插件未安装")))
@@ -315,8 +321,7 @@ public class ShareSettingsService {
                     // ConfigMap 不存在时先创建空壳，后续统一走 update 路径
                     .switchIfEmpty(Mono.defer(() -> createEmptyConfigMap(configMapName)))
                     .flatMap(configMap -> updateBasicFields(configMap, fields));
-            })
-            .then();
+            });
     }
 
     private Mono<ConfigMap> createEmptyConfigMap(String configMapName) {
