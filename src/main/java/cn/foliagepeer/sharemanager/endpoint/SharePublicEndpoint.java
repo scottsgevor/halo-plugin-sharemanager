@@ -299,9 +299,9 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .toString();
     }
 
-    private static String sanitizeZipBaseName(String title, String fallback) {
+    static String sanitizeZipBaseName(String title, String fallback) {
         var base = title == null || title.isBlank() ? fallback : title;
-        base = base.replaceAll("[\\\\/:*?\"<>|\\r\\n]", "_").trim();
+        base = base.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
         if (base.isEmpty() || base.length() > 80) {
             base = fallback;
         }

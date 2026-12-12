@@ -1,6 +1,7 @@
 package cn.foliagepeer.sharemanager.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,11 +18,15 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import java.nio.file.Path;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -139,6 +144,39 @@ class ShareZipServiceTest {
     private ShareZipService service() {
         return new ShareZipService(uploadService, tempDir, 10_000_000,
             1_000_000, 10_000_000, 100);
+    }
+
+    @Test
+    void uploadZipRejectsCorruptArchive() {
+        var service = service();
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.uploadZip("share001", "标题",
+                filePart("not a zip".getBytes(StandardCharsets.UTF_8))).block());
+
+        assertEquals(400, error.getStatusCode().value());
+        verify(uploadService, never()).upload(anyString(), anyString(), anyString(),
+            any(Flux.class), any());
+    }
+
+    @Test
+    void cleanupKeepsRecentEntryTempsAndDeletesStale() throws IOException {
+        Files.createDirectories(tempDir);
+        var staleZip = Files.createFile(tempDir.resolve("zip-stale.zip"));
+        var recentEntry = Files.createFile(tempDir.resolve("entry-recent.tmp"));
+        var staleEntry = Files.createFile(tempDir.resolve("entry-stale.tmp"));
+        var now = Instant.now();
+        Files.setLastModifiedTime(staleZip,
+            FileTime.from(now.minus(Duration.ofHours(2))));
+        Files.setLastModifiedTime(recentEntry,
+            FileTime.from(now.minus(Duration.ofHours(2))));
+        Files.setLastModifiedTime(staleEntry,
+            FileTime.from(now.minus(Duration.ofHours(25))));
+
+        service().cleanupStaleTempFiles().block();
+
+        assertFalse(Files.exists(staleZip));
+        assertTrue(Files.exists(recentEntry));
+        assertFalse(Files.exists(staleEntry));
     }
 
     @Test
