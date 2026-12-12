@@ -54,6 +54,8 @@ public class ShareManagerPlugin extends BasePlugin {
 
     private Disposable indexRebuildTask;
 
+    private Disposable indexRetryUntilReadyTask;
+
     public ShareManagerPlugin(PluginContext pluginContext,
         SchemeManager schemeManager,
         ShareSettingsService shareSettingsService,
@@ -117,6 +119,16 @@ public class ShareManagerPlugin extends BasePlugin {
             () -> protectedAttachmentIndexer.rebuild()
                 .subscribe(count -> { }, e -> log.warn("重建直链保护索引失败", e)),
             1, 24, TimeUnit.HOURS);
+        // 索引仍未就绪时每 5 分钟重试一次；就绪后短路，不再触发重建
+        indexRetryUntilReadyTask = Schedulers.boundedElastic().schedulePeriodically(
+            () -> {
+                if (protectedAttachmentRegistry.isReady()) {
+                    return;
+                }
+                protectedAttachmentIndexer.rebuild()
+                    .subscribe(count -> { }, e -> log.warn("未就绪重试直链保护索引失败", e));
+            },
+            5, 5, TimeUnit.MINUTES);
     }
 
     @Override
@@ -139,6 +151,8 @@ public class ShareManagerPlugin extends BasePlugin {
         indexRetryTask = null;
         disposeTask(indexRebuildTask);
         indexRebuildTask = null;
+        disposeTask(indexRetryUntilReadyTask);
+        indexRetryUntilReadyTask = null;
         protectedAttachmentRegistry.clear();
         schemeManager.unregister(Scheme.buildFromType(ShareLink.class));
         schemeManager.unregister(Scheme.buildFromType(ShareStat.class));

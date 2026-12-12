@@ -36,6 +36,18 @@ class ProtectedAttachmentRegistryTest {
     }
 
     @Test
+    void isReadyReflectsCommitState() {
+        var fresh = new ProtectedAttachmentRegistry(settings);
+        assertFalse(fresh.isReady());
+
+        fresh.commitSnapshot(fresh.beginRebuild());
+        assertTrue(fresh.isReady());
+
+        fresh.clear();
+        assertTrue(fresh.isReady());
+    }
+
+    @Test
     void notReadyFailsClosed() {
         var fresh = new ProtectedAttachmentRegistry(settings);
 
