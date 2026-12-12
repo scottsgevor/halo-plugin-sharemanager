@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -35,9 +36,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.extension.Metadata;
 
@@ -51,6 +54,8 @@ class SharePublicEndpointTest {
 
     private AttachmentDownloadService attachmentDownloadService;
 
+    private ShareZipStreamService shareZipStreamService;
+
     private RateLimiter rateLimiter;
 
     private SharePublicEndpoint endpoint;
@@ -61,13 +66,14 @@ class SharePublicEndpointTest {
         shareSettingsService = mock(ShareSettingsService.class);
         shareStatsService = mock(ShareStatsService.class);
         attachmentDownloadService = mock(AttachmentDownloadService.class);
+        shareZipStreamService = mock(ShareZipStreamService.class);
         rateLimiter = new RateLimiter();
         when(shareSettingsService.trustedProxies()).thenReturn(List.of());
         endpoint = new SharePublicEndpoint(
             shareLinkService,
             shareStatsService,
             attachmentDownloadService,
-            mock(ShareZipStreamService.class),
+            shareZipStreamService,
             rateLimiter,
             shareSettingsService);
     }
@@ -288,6 +294,95 @@ class SharePublicEndpointTest {
             share("demo", false), List.of(item), "i1").block();
 
         verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    @Test
+    void headOnSingleFileReturns200WithoutStats(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "share-", ".txt");
+        Files.writeString(file, "hello");
+        var item = item("i1");
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
+
+        client().head().uri("/sharelinks/demo/download?itemId=i1")
+            .exchange()
+            .expectStatus().isOk()
+            .expectHeader().exists(HttpHeaders.CONTENT_DISPOSITION)
+            .expectHeader().exists(HttpHeaders.CONTENT_LENGTH)
+            .expectBody().isEmpty();
+
+        verify(shareStatsService, never()).recordDownload(any());
+        verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
+    void headOnZipReturns405WithoutPackaging() {
+        var item = item("i1");
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
+
+        client().head().uri("/sharelinks/demo/download")
+            .exchange()
+            .expectStatus().isEqualTo(HttpStatus.METHOD_NOT_ALLOWED)
+            .expectHeader().valueEquals(HttpHeaders.ALLOW, "GET");
+
+        verifyNoInteractions(shareZipStreamService);
+    }
+
+    @Test
+    void headOnMissingFileReturns404() {
+        var item = item("i1");
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(Path.of("/nonexistent/share-x"), "x.txt",
+                MediaType.TEXT_PLAIN)));
+
+        client().head().uri("/sharelinks/demo/download?itemId=i1")
+            .exchange()
+            .expectStatus().isNotFound();
+    }
+
+    @Test
+    void getOnSingleFileStillWorks(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "share-", ".txt");
+        Files.writeString(file, "hello");
+        var item = item("i1");
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
+
+        client().get().uri("/sharelinks/demo/download?itemId=i1")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody(String.class).isEqualTo("hello");
+    }
+
+    @Test
+    void getOnZipStillWorks() {
+        var item = item("i1");
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(Path.of("/x"), "x.txt", MediaType.TEXT_PLAIN)));
+        when(shareZipStreamService.zipFlux(anyList())).thenReturn(Flux.empty());
+
+        client().get().uri("/sharelinks/demo/download")
+            .exchange()
+            .expectStatus().isOk()
+            .expectHeader().exists(HttpHeaders.CONTENT_DISPOSITION);
+    }
+
+    private WebTestClient client() {
+        return WebTestClient.bindToRouterFunction(endpoint.endpoint()).build();
+    }
+
+    private static ShareLink enabledShare(String slug) {
+        var link = share(slug, false);
+        link.getSpec().setEnabled(true);
+        return link;
     }
 
     private void stubRemote(ShareLink.Item item) {

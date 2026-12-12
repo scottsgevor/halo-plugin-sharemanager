@@ -69,6 +69,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .POST("/verifications", this::verify)
             .GET("/sharelinks/{slug}/files", this::files)
             .GET("/sharelinks/{slug}/download", this::download)
+            .HEAD("/sharelinks/{slug}/download", this::download)
             .build();
     }
 
@@ -166,6 +167,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
         var slug = request.pathVariable("slug");
         var token = request.queryParam("token").orElse(null);
         var itemId = request.queryParam("itemId").orElse("").trim();
+        var head = HttpMethod.HEAD.equals(request.method());
         return shareLinkService.findBySlug(slug)
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "分享不存在")))
@@ -177,6 +179,12 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     : link.getSpec().getItems();
                 if (!itemId.isEmpty()) {
                     return downloadSingle(request, shareName, link, items, itemId);
+                }
+                if (head) {
+                    // ZIP 体积需实际打包才可知，HEAD 直接 405，绝不触发打包
+                    return ServerResponse.status(HttpStatus.METHOD_NOT_ALLOWED)
+                        .header(HttpHeaders.ALLOW, "GET")
+                        .build();
                 }
                 return downloadZip(shareName, link, items);
             });
@@ -191,10 +199,11 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件不存在"));
         var countDownload = shouldCountDownload(request);
+        var head = HttpMethod.HEAD.equals(request.method());
         return attachmentDownloadService.resolve(item)
             .flatMap(target -> switch (target) {
                 case DownloadTarget.LocalFile local ->
-                    downloadLocal(shareName, item, local, countDownload);
+                    downloadLocal(shareName, item, local, countDownload, head);
                 case DownloadTarget.RemoteUri remote ->
                     downloadRemote(shareName, item, remote, countDownload);
             });
@@ -219,7 +228,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
 
     private Mono<ServerResponse> downloadLocal(String shareName, ShareLink.Item item,
                                                DownloadTarget.LocalFile target,
-                                               boolean countDownload) {
+                                               boolean countDownload, boolean head) {
         return Mono.fromCallable(() -> Files.isRegularFile(target.path()))
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(exists -> {
@@ -231,13 +240,19 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     shareStatsService.recordDownload(shareName);
                     shareStatsService.recordFileDownload(shareName, item.getId());
                 }
-                return ServerResponse.ok()
+                var builder = ServerResponse.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                         contentDisposition(target.fileName()))
                     .contentType(target.mediaType())
                     .header(HttpHeaders.CACHE_CONTROL, "no-store")
-                    .header("X-Content-Type-Options", "nosniff")
-                    .bodyValue(new FileSystemResource(target.path()));
+                    .header("X-Content-Type-Options", "nosniff");
+                if (head) {
+                    // 仅返回响应头，不打开文件体；Content-Length 供探测方判断大小
+                    return Mono.fromCallable(() -> Files.size(target.path()))
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(size -> builder.contentLength(size).build());
+                }
+                return builder.bodyValue(new FileSystemResource(target.path()));
             });
     }
 
