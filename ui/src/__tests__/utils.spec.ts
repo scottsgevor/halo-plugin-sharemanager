@@ -145,4 +145,10 @@ describe('share page copy guards', () => {
     expect(html).not.toContain('var groups = {}')
     expect(html).toMatch(/var\s+groups\s*=\s*Object\.create\(null\)/)
   })
+
+  it('probes downloads with HEAD so statistics are not double counted', () => {
+    // HEAD 不计入下载统计；Range: bytes=0-0 探测会被计为一次下载，随后真实下载再加一次
+    expect(html).toContain("method: 'HEAD'")
+    expect(html).not.toContain("'Range': 'bytes=0-0'")
+  })
 })

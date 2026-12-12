@@ -631,13 +631,13 @@
 
   async function probeAndDownload(event, link) {
     event.preventDefault();
-    var headers = { 'Range': 'bytes=0-0' };
+    // HEAD 探测可下载性：HEAD 不计入下载统计（Range: bytes=0-0 会被计为一次下载）
     var controller = window.AbortController ? new AbortController() : null;
     var resp;
     try {
       resp = await fetch(link.href, controller
-        ? { headers: headers, signal: controller.signal }
-        : { headers: headers });
+        ? { method: 'HEAD', signal: controller.signal }
+        : { method: 'HEAD' });
       if (controller) {
         controller.abort();
       }
