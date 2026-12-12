@@ -2,21 +2,42 @@ package cn.foliagepeer.sharemanager.util;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import run.halo.app.core.extension.Role;
+import run.halo.app.core.user.service.RoleService;
+import run.halo.app.extension.Metadata;
 
 class PasswordAccessPolicyTest {
 
+    private RoleService roleService;
+
+    private PasswordAccessPolicy policy;
+
+    @BeforeEach
+    void setUp() {
+        roleService = mock(RoleService.class);
+        when(roleService.listDependenciesFlux(any())).thenReturn(Flux.empty());
+        policy = new PasswordAccessPolicy(roleService);
+    }
+
     @Test
     void anonymousCannotReadPassword() {
-        assertFalse(PasswordAccessPolicy.mayReadPassword().block());
+        assertFalse(policy.mayReadPassword().block());
     }
 
     @Test
@@ -40,8 +61,33 @@ class PasswordAccessPolicyTest {
     }
 
     @Test
+    void directManageRoleSkipsRoleLookup() {
+        assertTrue(canManageWith("ROLE_sharemanager-role-manage"));
+
+        verify(roleService, never()).listDependenciesFlux(any());
+    }
+
+    @Test
     void viewRoleCannotManage() {
         assertFalse(canManageWith("ROLE_sharemanager-role-view"));
+    }
+
+    @Test
+    void inheritedManageRoleCanManage() {
+        when(roleService.listDependenciesFlux(any()))
+            .thenReturn(Flux.just(role("sharemanager-role-manage")));
+
+        assertTrue(canManageWith("ROLE_custom-share-role"));
+
+        verify(roleService).listDependenciesFlux(any());
+    }
+
+    @Test
+    void inheritedViewRoleCannotManage() {
+        when(roleService.listDependenciesFlux(any()))
+            .thenReturn(Flux.just(role("sharemanager-role-view")));
+
+        assertFalse(canManageWith("ROLE_custom-share-role"));
     }
 
     @Test
@@ -54,12 +100,12 @@ class PasswordAccessPolicyTest {
         }
     }
 
-    private static boolean canReadWith(String... authorities) {
-        return evaluate(PasswordAccessPolicy.mayReadPassword(), authorities);
+    private boolean canReadWith(String... authorities) {
+        return evaluate(policy.mayReadPassword(), authorities);
     }
 
-    private static boolean canManageWith(String... authorities) {
-        return evaluate(PasswordAccessPolicy.mayManage(), authorities);
+    private boolean canManageWith(String... authorities) {
+        return evaluate(policy.mayManage(), authorities);
     }
 
     private static boolean evaluate(Mono<Boolean> decision, String... authorities) {
@@ -71,5 +117,13 @@ class PasswordAccessPolicyTest {
         return Boolean.TRUE.equals(decision
             .contextWrite(ReactiveSecurityContextHolder.withSecurityContext(Mono.just(context)))
             .block());
+    }
+
+    private static Role role(String name) {
+        var role = new Role();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        role.setMetadata(metadata);
+        return role;
     }
 }

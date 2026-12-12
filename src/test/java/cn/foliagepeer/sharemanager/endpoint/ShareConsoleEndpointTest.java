@@ -24,6 +24,7 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
+import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Policy;
+import run.halo.app.core.user.service.RoleService;
 import run.halo.app.extension.Metadata;
 import run.halo.app.extension.ReactiveExtensionClient;
 
@@ -70,6 +72,8 @@ class ShareConsoleEndpointTest {
         shareSettingsService = mock(ShareSettingsService.class);
         client = mock(ReactiveExtensionClient.class);
         protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
+        RoleService roleService = mock(RoleService.class);
+        when(roleService.listDependenciesFlux(any())).thenReturn(Flux.empty());
         endpoint = new ShareConsoleEndpoint(
             shareLinkService,
             mock(ShareStatsService.class),
@@ -78,7 +82,8 @@ class ShareConsoleEndpointTest {
             shareSettingsService,
             client,
             protectedAttachmentRegistry,
-            new ShareLinkVoMapper());
+            new ShareLinkVoMapper(),
+            new PasswordAccessPolicy(roleService));
         when(shareSettingsService.current()).thenReturn(
             new ShareSettingsService.PrefixState("share", null, "share", true));
     }
