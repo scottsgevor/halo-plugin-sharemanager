@@ -180,6 +180,11 @@ public class ProtectedAttachmentRegistry {
         failOpenWarned.set(false);
     }
 
+    /** 索引是否已成功提交过快照；供启动重试任务判断是否仍需重建。 */
+    public boolean isReady() {
+        return ready;
+    }
+
     public boolean isProtected(String normalizedPath) {
         if (!ready) {
             if (Instant.now().isBefore(startedAt.plus(FAIL_CLOSED_WINDOW))) {
