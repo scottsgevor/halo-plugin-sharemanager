@@ -325,7 +325,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             .doFinally(signal -> uploadBatchGuard.end(name));
     }
 
-    private Mono<ServerResponse> unzipItems(ServerRequest request) {
+    Mono<ServerResponse> unzipItems(ServerRequest request) {
         var name = request.pathVariable("name");
         uploadBatchGuard.begin(name);
         return shareLinkService.findByName(name)
