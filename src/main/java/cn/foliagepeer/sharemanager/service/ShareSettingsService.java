@@ -176,13 +176,9 @@ public class ShareSettingsService {
         }
         var version = configMap.getMetadata() == null ? null
             : configMap.getMetadata().getVersion();
-        if (version != null) {
-            // 原子取 max 并返回旧值：version 小于旧值即为过期快照，丢弃
-            long applied = appliedVersion.getAndAccumulate(version, Math::max);
-            if (version < applied) {
-                log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）", version, applied);
-                return;
-            }
+        if (version != null && version < appliedVersion.get()) {
+            log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）", version, appliedVersion.get());
+            return;
         }
         BasicSettings settings = null;
         var data = configMap.getData();
@@ -192,7 +188,11 @@ public class ShareSettingsService {
                 settings = MAPPER.readValue(basic, BasicSettings.class);
             } catch (JacksonException e) {
                 log.warn("解析插件设置 basic 组失败，沿用当前值", e);
+                return;
             }
+        }
+        if (version != null) {
+            appliedVersion.accumulateAndGet(version, Math::max);
         }
         applySettings(settings);
     }

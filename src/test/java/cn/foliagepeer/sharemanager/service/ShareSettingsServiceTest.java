@@ -428,6 +428,37 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapKeepsCurrentSettingsWhenBasicJsonInvalid() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        service.applyConfigMap(configMapWithVersion(3L,
+            "{\"sharePrefix\":\"files\",\"attachmentPolicyName\":\"s3-policy\","
+                + "\"deleteShareAttachments\":false,\"trustedProxyCidrs\":\"10.0.0.0/8\","
+                + "\"protectImportedAttachments\":true,\"autoCleanOrphanAttachments\":false}"));
+
+        service.applyConfigMap(configMapWithVersion(4L, "{not-valid-json"));
+
+        assertEquals("files", service.currentPrefix());
+        assertEquals("s3-policy", service.currentAttachmentPolicyName());
+        assertFalse(service.shouldDeleteShareAttachments());
+        assertEquals(1, service.trustedProxies().size());
+        assertTrue(service.shouldProtectImportedAttachments());
+        assertFalse(service.shouldAutoCleanOrphanAttachments());
+    }
+
+    @Test
+    void applyConfigMapDoesNotAdvanceVersionWhenBasicJsonInvalid() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        service.applyConfigMap(configMapWithVersion(3L, "{\"sharePrefix\":\"initial\"}"));
+        service.applyConfigMap(configMapWithVersion(10L, "{broken"));
+
+        service.applyConfigMap(configMapWithVersion(4L, "{\"sharePrefix\":\"recovered\"}"));
+
+        assertEquals("recovered", service.currentPrefix());
+    }
+
+    @Test
     void protectImportedAttachmentsDefaultsToFalseAndReadsSetting() {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var service = new ShareSettingsService(fetcher,
