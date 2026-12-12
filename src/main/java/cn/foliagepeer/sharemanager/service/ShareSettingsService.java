@@ -78,6 +78,9 @@ public class ShareSettingsService {
     /** 已应用的 ConfigMap 版本；防止并发保存与 watcher 乱序导致旧值覆盖新值。 */
     private final AtomicLong appliedVersion = new AtomicLong(Long.MIN_VALUE);
 
+    /** 已应用 ConfigMap 的创建时间；创建时间变新说明对象被删除重建，需重置版本门控。 */
+    private Instant appliedCreation;
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -174,10 +177,18 @@ public class ShareSettingsService {
             log.debug("applyConfigMap 收到 null，保持当前设置");
             return;
         }
-        var version = configMap.getMetadata() == null ? null
-            : configMap.getMetadata().getVersion();
+        var metadata = configMap.getMetadata();
+        var version = metadata == null ? null : metadata.getVersion();
+        var createdAt = metadata == null ? null : metadata.getCreationTimestamp();
+        if (createdAt != null
+            && (appliedCreation == null || createdAt.isAfter(appliedCreation))) {
+            // ConfigMap 被删除重建：版本号从头开始，重置门控后再按新版本应用
+            appliedVersion.set(Long.MIN_VALUE);
+            appliedCreation = createdAt;
+        }
         if (version != null && version < appliedVersion.get()) {
-            log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）", version, appliedVersion.get());
+            log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）",
+                version, appliedVersion.get());
             return;
         }
         BasicSettings settings = null;
@@ -200,21 +211,6 @@ public class ShareSettingsService {
     /** ConfigMap 被删除/重建后重置版本门控，使重建的低版本配置仍可生效。 */
     public synchronized void resetAppliedVersion() {
         appliedVersion.set(Long.MIN_VALUE);
-    }
-
-    /**
-     * 写入路径专用：刚由本进程 client.update 返回的配置是权威副本，
-     * 先推进已应用版本再走统一门控，避免删除重建（低版本）或并发 watcher 事件
-     * 导致本次写入被当作过期快照丢弃。
-     */
-    public synchronized void applyConfigMapFromWrite(ConfigMap configMap) {
-        if (configMap != null && configMap.getMetadata() != null) {
-            var version = configMap.getMetadata().getVersion();
-            if (version != null) {
-                appliedVersion.accumulateAndGet(version, Math::max);
-            }
-        }
-        applyConfigMap(configMap);
     }
 
     public PrefixState current() {
@@ -314,7 +310,7 @@ public class ShareSettingsService {
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
                 .filter(ShareSettingsService::isWriteConflict))
             // 直接用写入返回的最新 ConfigMap 刷新缓存，不经 settingFetcher（其缓存可能滞后于本次写入）
-            .doOnNext(this::applyConfigMapFromWrite)
+            .doOnNext(this::applyConfigMap)
             .then();
     }
 
