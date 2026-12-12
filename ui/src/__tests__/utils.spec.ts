@@ -152,10 +152,11 @@ describe('share page copy guards', () => {
     expect(html).not.toContain("'Range': 'bytes=0-0'")
   })
 
-  it('preflights zip downloads without client-side buffering', () => {
-    // ZIP 流式响应无 Content-Length，原缓冲分支不可达；预检 files 接口不触发打包与下载计数
+  it('triggers zip download via hidden iframe and surfaces errors in page', () => {
+    // ZIP 流式响应无 Content-Length；改用隐藏 iframe，同源读取错误 JSON，避免 429 替换当前页面
     expect(html).not.toContain('ZIP_PROGRESS_LIMIT')
     expect(html).not.toContain('zip-progress')
-    expect(html).toContain("'/files'")
+    expect(html).toContain("document.createElement('iframe')")
+    expect(html).not.toContain('preflightUrl')
   })
 })
