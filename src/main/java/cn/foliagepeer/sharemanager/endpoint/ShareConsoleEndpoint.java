@@ -64,6 +64,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private final ShareLinkVoMapper voMapper;
 
+    private final PasswordAccessPolicy passwordAccessPolicy;
+
     @Override
     public RouterFunction<ServerResponse> endpoint() {
         return RouterFunctions.route()
@@ -90,7 +92,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     Mono<ServerResponse> getConfig(ServerRequest request) {
         // 存储策略属于内部基础设施信息，仅 manage 角色可见
-        return PasswordAccessPolicy.mayManage()
+        return passwordAccessPolicy.mayManage()
             .flatMap(canManage -> configBody(canManage)
                 .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
                     .bodyValue(body)));
@@ -138,7 +140,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
      * 字段为 null 表示不修改。
      */
     Mono<ServerResponse> updateConfig(ServerRequest request) {
-        return PasswordAccessPolicy.mayManage()
+        return passwordAccessPolicy.mayManage()
             .flatMap(canManage -> {
                 if (!canManage) {
                     return Mono.error(new ResponseStatusException(HttpStatus.FORBIDDEN,
@@ -185,7 +187,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         }
         var pageRequest = PageRequestImpl.of(page, size,
             Sort.by(Sort.Order.desc("metadata.creationTimestamp")));
-        return PasswordAccessPolicy.mayReadPassword().flatMap(mayRead ->
+        return passwordAccessPolicy.mayReadPassword().flatMap(mayRead ->
             client.listBy(ShareLink.class, builder.build(), pageRequest)
                 .flatMap(result -> Flux.fromIterable(result.getItems())
                     .concatMap(link -> client.fetch(ShareStat.class,
@@ -215,7 +217,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> getShareLink(ServerRequest request) {
         var name = request.pathVariable("name");
         return shareLinkService.findByName(name)
-            .flatMap(link -> PasswordAccessPolicy.mayReadPassword()
+            .flatMap(link -> passwordAccessPolicy.mayReadPassword()
                 .flatMap(mayRead -> client.fetch(ShareStat.class,
                         link.getMetadata().getName())
                     .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
@@ -439,7 +441,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     }
 
     private Mono<ServerResponse> respond(ShareLink link) {
-        return PasswordAccessPolicy.mayReadPassword()
+        return passwordAccessPolicy.mayReadPassword()
             .flatMap(mayRead -> client.fetch(ShareStat.class,
                     link.getMetadata().getName())
                 .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
