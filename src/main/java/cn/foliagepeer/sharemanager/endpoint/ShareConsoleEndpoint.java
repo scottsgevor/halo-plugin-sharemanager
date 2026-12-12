@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +35,7 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Policy;
 import run.halo.app.core.extension.endpoint.CustomEndpoint;
@@ -304,10 +306,15 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 // appendItems 已在落库，不介入，避免与正在写入的 spec 竞争
                                 return;
                             }
-                            // 取消后原订阅已终止，回滚必须独立订阅；快照规避最后一次写入竞争
+                            // 取消与「刚完成打标签」存在竞态：立即清理后延迟再取一次快照清理
                             attachmentUploadService.cleanup(new ArrayList<>(uploaded))
                                 .subscribe(null, e -> log.warn(
                                     "客户端断开后回滚已上传附件失败: {}", name, e));
+                            Schedulers.parallel().schedule(() ->
+                                attachmentUploadService.cleanup(new ArrayList<>(uploaded))
+                                    .subscribe(null, e -> log.warn(
+                                        "客户端断开后延迟回滚已上传附件失败: {}", name, e)),
+                                500, TimeUnit.MILLISECONDS);
                         });
                 }))
             .flatMap(this::respond);

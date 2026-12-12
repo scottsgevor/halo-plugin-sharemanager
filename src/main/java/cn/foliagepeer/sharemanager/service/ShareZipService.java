@@ -205,9 +205,17 @@ public class ShareZipService {
             .collectList()
             .onErrorResume(e -> uploadService.cleanup(new ArrayList<>(uploaded))
                 .then(Mono.error(e)))
-            .doOnCancel(() -> uploadService.cleanup(new ArrayList<>(uploaded))
-                .subscribe(null, e -> log.warn(
-                    "ZIP 解压中断后清理已上传附件失败: {}", shareName, e)))
+            .doOnCancel(() -> {
+                // 取消与「刚完成上传」存在竞态：立即清理后延迟再取一次快照清理
+                uploadService.cleanup(new ArrayList<>(uploaded))
+                    .subscribe(null, e -> log.warn(
+                        "ZIP 解压中断后清理已上传附件失败: {}", shareName, e));
+                Schedulers.parallel().schedule(() ->
+                    uploadService.cleanup(new ArrayList<>(uploaded))
+                        .subscribe(null, e -> log.warn(
+                            "ZIP 解压中断后延迟清理已上传附件失败: {}", shareName, e)),
+                    500, TimeUnit.MILLISECONDS);
+            })
             .thenReturn(items);
     }
 
