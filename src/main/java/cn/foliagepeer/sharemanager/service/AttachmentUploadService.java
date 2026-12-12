@@ -75,6 +75,8 @@ public class AttachmentUploadService {
 
     private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
 
+    private final UploadBatchGuard uploadBatchGuard;
+
     public Mono<Attachment> upload(String shareName, String shareTitle, String displayPath,
                                    Flux<DataBuffer> content, MediaType mediaType) {
         return ensureGroup(shareName, shareTitle)
@@ -457,6 +459,10 @@ public class AttachmentUploadService {
         var attachmentName = attachment.getMetadata().getName();
         var shareName = shareNameOf(attachment);
         if (!StringUtils.hasText(shareName)) {
+            return Mono.just(false);
+        }
+        if (uploadBatchGuard.isActive(shareName)) {
+            // 批量上传/解压进行中：仅打 label 尚未写入分享条目，跳过本轮扫描
             return Mono.just(false);
         }
         return client.fetch(ShareLink.class, shareName)

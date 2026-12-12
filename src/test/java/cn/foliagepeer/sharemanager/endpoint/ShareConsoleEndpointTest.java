@@ -24,6 +24,7 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
+import cn.foliagepeer.sharemanager.service.UploadBatchGuard;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,10 @@ class ShareConsoleEndpointTest {
 
     private ProtectedAttachmentRegistry protectedAttachmentRegistry;
 
+    private ShareZipService shareZipService;
+
+    private UploadBatchGuard uploadBatchGuard;
+
     private ShareConsoleEndpoint endpoint;
 
     @BeforeEach
@@ -72,18 +77,21 @@ class ShareConsoleEndpointTest {
         shareSettingsService = mock(ShareSettingsService.class);
         client = mock(ReactiveExtensionClient.class);
         protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
+        shareZipService = mock(ShareZipService.class);
+        uploadBatchGuard = mock(UploadBatchGuard.class);
         RoleService roleService = mock(RoleService.class);
         when(roleService.listDependenciesFlux(any())).thenReturn(Flux.empty());
         endpoint = new ShareConsoleEndpoint(
             shareLinkService,
             mock(ShareStatsService.class),
             attachmentUploadService,
-            mock(ShareZipService.class),
+            shareZipService,
             shareSettingsService,
             client,
             protectedAttachmentRegistry,
             new ShareLinkVoMapper(),
-            new PasswordAccessPolicy(roleService));
+            new PasswordAccessPolicy(roleService),
+            uploadBatchGuard);
         when(shareSettingsService.current()).thenReturn(
             new ShareSettingsService.PrefixState("share", null, "share", true));
     }
@@ -343,6 +351,8 @@ class ShareConsoleEndpointTest {
         verify(attachmentUploadService, timeout(1000)).cleanup(argThat(list ->
             list.size() == 1 && "att-1".equals(list.get(0).getMetadata().getName())));
         verify(shareLinkService, never()).appendItems(anyString(), anyList());
+        verify(uploadBatchGuard).begin("share01");
+        verify(uploadBatchGuard, timeout(1000)).end("share01");
     }
 
     @Test
@@ -440,6 +450,50 @@ class ShareConsoleEndpointTest {
         assertEquals(400, error.getStatusCode().value());
         verify(shareLinkService, never()).appendItems(anyString(), anyList());
         verify(protectedAttachmentRegistry, never()).protect(any(), any(), anyString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsMarksBatchInFlightAndClears() {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        var request = uploadRequest(filePart("a.png"));
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.just(attachment("att-1")));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        evaluate(endpoint.uploadItems(request), "ROLE_sharemanager-role-manage");
+
+        verify(uploadBatchGuard).begin("share01");
+        verify(uploadBatchGuard).end("share01");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void unzipItemsMarksBatchInFlightAndClears() {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        var zipPart = filePart("upload.zip");
+        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
+        parts.add("file", zipPart);
+        when(request.multipartData()).thenReturn(Mono.just(parts));
+        var item = new ShareLink.Item();
+        item.setId("zipitem1");
+        item.setPath("a.png");
+        when(shareZipService.uploadZip(eq("share01"), eq("标题"), any(FilePart.class)))
+            .thenReturn(Mono.just(List.of(item)));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        evaluate(endpoint.unzipItems(request), "ROLE_sharemanager-role-manage");
+
+        verify(uploadBatchGuard).begin("share01");
+        verify(uploadBatchGuard).end("share01");
     }
 
     @Test

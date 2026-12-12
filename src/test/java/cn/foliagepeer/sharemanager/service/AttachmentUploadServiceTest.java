@@ -58,6 +58,8 @@ class AttachmentUploadServiceTest {
 
     private ProtectedAttachmentRegistry protectedAttachmentRegistry;
 
+    private UploadBatchGuard uploadBatchGuard;
+
     private AttachmentUploadService service;
 
     @BeforeEach
@@ -66,8 +68,9 @@ class AttachmentUploadServiceTest {
         client = mock(ReactiveExtensionClient.class);
         settingsService = mock(ShareSettingsService.class);
         protectedAttachmentRegistry = mock(ProtectedAttachmentRegistry.class);
+        uploadBatchGuard = mock(UploadBatchGuard.class);
         service = new AttachmentUploadService(attachmentService, client, settingsService,
-            protectedAttachmentRegistry);
+            protectedAttachmentRegistry, uploadBatchGuard);
         ReflectionTestUtils.setField(service, "finalizerWaitTimeout", Duration.ofMillis(200));
         ReflectionTestUtils.setField(service, "finalizerPollInterval", Duration.ofMillis(5));
     }
@@ -422,6 +425,20 @@ class AttachmentUploadServiceTest {
         assertEquals(1L, count);
         verify(client).delete(a1);
         verify(protectedAttachmentRegistry).unprotect("att-a", "shareExists");
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsSkipsWhileBatchActive() {
+        var a1 = aged(orphanCandidate("att-a", "shareExists"), Duration.ofMinutes(20));
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(uploadBatchGuard.isActive("shareExists")).thenReturn(true);
+
+        var skipped = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, skipped);
+        verify(client, never()).fetch(ShareLink.class, "shareExists");
+        verify(client, never()).delete(any(Attachment.class));
     }
 
     @Test
