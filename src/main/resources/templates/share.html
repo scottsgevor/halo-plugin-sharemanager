@@ -529,53 +529,98 @@
     return false;
   }
 
-  async function downloadZip() {
+  // ZIP 响应始终由插件自身返回（远端条目在服务端拉取后打包），iframe 同源，可直接读取错误 JSON
+  function zipErrorFromIframe(iframe) {
+    try {
+      var doc = iframe.contentDocument;
+      var text = doc && doc.body ? (doc.body.textContent || '') : '';
+      if (!text) {
+        return null;
+      }
+      var parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (e) {
+        return null;
+      }
+      var message = parsed.message || parsed.detail || '';
+      var status = Number(parsed.status || 0);
+      if (!message && !status) {
+        return null;
+      }
+      return {
+        message: message || '下载失败（' + (status || '未知') + '）',
+        status: status
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var zipIframe = null;
+
+  function downloadZip() {
     var url = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/download', token);
-    // ZIP 为流式响应（无 Content-Length），页面无法展示真实进度；用 files 接口
-    // 做轻量预检（不触发打包、不计下载），下载进度与错误交给浏览器下载管理器。
-    var preflightUrl = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/files', token);
+    if (zipIframe) {
+      zipIframe.remove();
+      zipIframe = null;
+    }
     setFilesMessage('');
     zipBtn.disabled = true;
     zipBtn.textContent = '正在打包…';
-    var controller = window.AbortController ? new AbortController() : null;
-    var resp;
-    try {
-      resp = await fetch(preflightUrl, controller
-        ? { headers: { 'Accept': 'application/json' }, signal: controller.signal }
-        : { headers: { 'Accept': 'application/json' } });
-    } catch (e) {
-      // 预检网络异常不阻断下载，直接交给浏览器
-      window.location.href = url;
-      return;
-    }
-    if (handleAuthError(resp.status)) {
-      if (controller) {
-        controller.abort();
-      }
+    var iframe = document.createElement('iframe');
+    iframe.style.display = 'none';
+    var settled = false;
+    var startedTimer = null;
+    function restoreButton() {
       zipBtn.disabled = false;
       zipBtn.textContent = '打包下载全部';
-      return;
     }
-    if (!resp.ok) {
-      var message = await responseErrorMessage(resp,
-        '下载失败（' + resp.status + '）');
-      if (controller) {
-        controller.abort();
+    function fail(message) {
+      if (settled) {
+        return;
       }
+      settled = true;
+      if (startedTimer) {
+        clearTimeout(startedTimer);
+      }
+      iframe.remove();
+      zipIframe = null;
       setFilesMessage(message, true);
-      zipBtn.disabled = false;
-      zipBtn.textContent = '打包下载全部';
-      return;
+      restoreButton();
     }
-    if (controller) {
-      controller.abort();
-    }
-    zipBtn.textContent = '正在打包，请稍候…';
-    window.location.href = url;
-    setTimeout(function () {
-      zipBtn.textContent = '打包下载全部';
-      zipBtn.disabled = false;
-    }, 8000);
+    iframe.onload = function () {
+      if (settled) {
+        return;
+      }
+      var error = zipErrorFromIframe(iframe);
+      if (!error) {
+        // 初始 about:blank 或无内容加载：继续等待下载触发
+        return;
+      }
+      if (error.status === 401 || error.status === 403) {
+        settled = true;
+        if (startedTimer) {
+          clearTimeout(startedTimer);
+        }
+        iframe.remove();
+        zipIframe = null;
+        lockView();
+        restoreButton();
+        return;
+      }
+      fail(error.message);
+    };
+    iframe.src = url;
+    zipIframe = iframe;
+    document.body.appendChild(iframe);
+    // 附件响应不产生文档加载；短延时后视为下载已开始并恢复按钮（保留 iframe 直到下次点击，避免中断下载）
+    startedTimer = setTimeout(function () {
+      if (!settled) {
+        settled = true;
+        restoreButton();
+      }
+    }, 1200);
   }
 
   async function probeAndDownload(event, link) {
