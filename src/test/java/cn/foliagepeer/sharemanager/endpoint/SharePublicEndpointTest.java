@@ -366,6 +366,13 @@ class SharePublicEndpointTest {
     }
 
     @Test
+    void sanitizeZipBaseNameStripsControlCharacters() {
+        var name = SharePublicEndpoint.sanitizeZipBaseName("a\u0007b\u0001c", "fallback");
+
+        assertEquals("a_b_c", name);
+    }
+
+    @Test
     void getOnZipStillWorks() {
         var item = item("i1");
         var link = enabledShare("demo");

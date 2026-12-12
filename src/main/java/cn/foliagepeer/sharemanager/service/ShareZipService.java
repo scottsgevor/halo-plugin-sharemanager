@@ -118,10 +118,15 @@ public class ShareZipService {
                 if (Files.notExists(tempDir)) {
                     return;
                 }
-                var threshold = Instant.now().minus(Duration.ofHours(1));
+                var now = Instant.now();
+                var zipThreshold = now.minus(Duration.ofHours(1));
+                // entry 临时文件可能对应仍在进行的长时解压，保留更久
+                var entryThreshold = now.minus(Duration.ofHours(24));
                 try (var stream = Files.list(tempDir)) {
                     stream.filter(path -> {
                             try {
+                                var threshold = path.getFileName().toString()
+                                    .startsWith("entry-") ? entryThreshold : zipThreshold;
                                 return Files.getLastModifiedTime(path).toInstant()
                                     .isBefore(threshold);
                             } catch (IOException e) {
@@ -159,6 +164,11 @@ public class ShareZipService {
                     .subscribeOn(Schedulers.boundedElastic()))
                 .flatMap(zip -> uploadEntries(zip, shareName, shareTitle)
                     .doFinally(signal -> closeQuietly(zip)))
+                // ZIP 损坏属于用户输入错误，转为 400；其它 I/O 错误保持 500
+                .onErrorMap(e -> e instanceof ZipException
+                    ? new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "ZIP 解析失败或文件不是有效 ZIP")
+                    : e)
                 .doFinally(signal -> deleteQuietly(temp));
         });
     }
