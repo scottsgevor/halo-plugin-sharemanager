@@ -9,8 +9,8 @@ import run.halo.app.extension.Watcher;
 /**
  * 监听本插件 ConfigMap 变更并直接刷新设置缓存。
  *
- * <p>相比 {@code PluginConfigUpdatedEvent}（需等待设置 Reconciler 失效 fetcher 缓存），
- * 这里直接解析事件携带的 ConfigMap 内容，后台保存设置后无需访问分享页即可即时生效。
+ * <p>本 watcher 是插件设置页保存后的唯一实时刷新入口：直接解析事件携带的 ConfigMap
+ * 内容，无需等待设置 Reconciler 失效 fetcher 缓存，后台保存设置后无需访问分享页即可即时生效。
  *
  * <p>Halo v2.27.3 未提供 unwatch API，{@link #dispose()} 是注销监听唯一手段；插件热重载时
  * Halo 的监听注册表可能累积 watcher 实例，但 dispose 后不会产生任何效果，不影响功能。
@@ -33,6 +33,18 @@ public class PluginConfigChangeWatcher implements Watcher {
     @Override
     public void onUpdate(Extension oldExtension, Extension newExtension) {
         applyIfMine(newExtension);
+    }
+
+    /**
+     * ConfigMap 被删除时保持最后已知设置，不重置为默认。
+     *
+     * <p>重置会把 sharePrefix 回退到默认值、attachmentPolicyName 置空，导致自定义前缀的
+     * 现存分享链接全部 404、上传全部 400。删除插件 ConfigMap 不是受支持的操作；Halo 的
+     * PluginReconciler 通常会重建它，届时 {@link #onAdd} 会触发刷新。
+     */
+    @Override
+    public void onDelete(Extension extension) {
+        // 有意不调用 applyConfigMap：保持最后已知值
     }
 
     private void applyIfMine(Extension extension) {

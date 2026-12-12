@@ -5,6 +5,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -41,6 +42,38 @@ class PluginConfigChangeWatcherTest {
         watcher.onUpdate(mock(Extension.class), mock(Extension.class));
 
         verify(settings, never()).applyConfigMap(any());
+    }
+
+    @Test
+    void onAddAppliesOwnConfigMap() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+        var mine = configMap("sharemanager-config", "{\"sharePrefix\":\"share\"}");
+
+        watcher.onAdd(mine);
+
+        verify(settings).applyConfigMap(mine);
+    }
+
+    @Test
+    void onAddIgnoresOtherConfigMapAndNonConfigMap() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+
+        watcher.onAdd(configMap("other-config", "{}"));
+        watcher.onAdd(mock(Extension.class));
+
+        verify(settings, never()).applyConfigMap(any());
+    }
+
+    @Test
+    void onDeleteKeepsLastKnownSettings() {
+        var settings = mock(ShareSettingsService.class);
+        var watcher = new PluginConfigChangeWatcher(settings, "sharemanager-config");
+
+        watcher.onDelete(configMap("sharemanager-config", "{\"sharePrefix\":\"share\"}"));
+
+        verifyNoInteractions(settings);
     }
 
     private static ConfigMap configMap(String name, String basic) {
