@@ -24,7 +24,6 @@
       --bg-gradient-end: #f7f9fc;
       --shadow: rgba(31, 36, 48, 0.08);
       --btn-text: #ffffff;
-      --progress-track: #e5e7eb;
       --file-hover: #f3f6fc;
       --dl-border: #bfdbfe;
       --dl-hover: #eff6ff;
@@ -109,9 +108,6 @@
       font-size: 14px; outline: none; transition: border-color .15s;
     }
     .search:focus { border-color: var(--primary); }
-    .zip-progress { height: 6px; background: var(--progress-track); border-radius: 999px; overflow: hidden; margin: 0 0 12px; }
-    .zip-progress[hidden] { display: none; }
-    .zip-progress .bar { height: 100%; width: 0; background: var(--primary); transition: width .15s; }
     .files-msg { margin: 0 0 10px; font-size: 13px; color: var(--muted); min-height: 18px; }
     .files-msg.error { color: var(--danger); }
     .list-hint { color: var(--muted); font-size: 12px; text-align: center; padding: 8px 0; }
@@ -215,7 +211,6 @@
         --bg-gradient-end: #12151c;
         --shadow: rgba(0, 0, 0, 0.4);
         --btn-text: #0f1115;
-        --progress-track: #2a2f3a;
         --file-hover: #1e232d;
         --dl-border: #1e3a5f;
         --dl-hover: #1a2333;
@@ -266,9 +261,6 @@
                placeholder="搜索文件…" aria-label="搜索文件"/>
         <span class="count" id="count"></span>
         <span class="sr-only" id="copy-status" aria-live="polite"></span>
-      </div>
-      <div class="zip-progress" id="zip-progress" hidden>
-        <div class="bar" id="zip-progress-bar"></div>
       </div>
       <p class="files-msg" id="files-msg" role="status" aria-live="polite"></p>
       <div class="files" id="files" role="list" aria-busy="true">
@@ -335,11 +327,8 @@
   var searchEl = document.getElementById('file-search');
   var filesMsg = document.getElementById('files-msg');
   var copyStatus = document.getElementById('copy-status');
-  var zipProgress = document.getElementById('zip-progress');
-  var zipBar = document.getElementById('zip-progress-bar');
   var allItems = [];
   var MAX_RENDER = 500;
-  var ZIP_PROGRESS_LIMIT = 256 * 1024 * 1024;
 
   if (body.classList.contains('error-page') || !slug) {
     return;
@@ -540,93 +529,53 @@
     return false;
   }
 
-  function zipFileNameFrom(resp) {
-    var cd = resp.headers.get('Content-Disposition') || '';
-    var star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-    if (star) {
-      try { return decodeURIComponent(star[1]); } catch (e) { /* ignore */ }
-    }
-    var plain = /filename="?([^";]+)"?/i.exec(cd);
-    if (plain) {
-      return plain[1];
-    }
-    return (shareTitle || slug || 'share') + '.zip';
-  }
-
-  var zipFallback = false;
-
   async function downloadZip() {
     var url = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/download', token);
-    zipFallback = false;
-    var zipFailed = false;
+    // ZIP 为流式响应（无 Content-Length），页面无法展示真实进度；用 files 接口
+    // 做轻量预检（不触发打包、不计下载），下载进度与错误交给浏览器下载管理器。
+    var preflightUrl = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/files', token);
     setFilesMessage('');
     zipBtn.disabled = true;
-    zipProgress.hidden = false;
-    zipBar.style.width = '0%';
     zipBtn.textContent = '正在打包…';
+    var controller = window.AbortController ? new AbortController() : null;
+    var resp;
     try {
-      var resp = await fetch(url, { headers: { 'Accept': 'application/zip' } });
-      if (!resp.ok) {
-        if (handleAuthError(resp.status)) {
-          return;
-        }
-        throw new Error(await responseErrorMessage(resp,
-          '下载失败（' + resp.status + '）'));
-      }
-      var total = Number(resp.headers.get('Content-Length') || 0);
-      if (!resp.body || !total || total > ZIP_PROGRESS_LIMIT) {
-        zipFallback = true;
-        // 回退下载不会卸载页面，必须主动隐藏进度条，避免残留空灰条
-        zipProgress.hidden = true;
-        zipBar.style.width = '0%';
-        zipBtn.textContent = '正在打包，请稍候…';
-        window.location.href = url;
-        setTimeout(function () {
-          zipBtn.textContent = '打包下载全部';
-          zipBtn.disabled = false;
-        }, 8000);
-        return;
-      }
-      var reader = resp.body.getReader();
-      var chunks = [];
-      var received = 0;
-      while (true) {
-        var step = await reader.read();
-        if (step.done) {
-          break;
-        }
-        chunks.push(step.value);
-        received += step.value.length;
-        zipBar.style.width = Math.min(100,
-          Math.round((received / total) * 100)) + '%';
-      }
-      var blob = new Blob(chunks, { type: 'application/zip' });
-      var link = document.createElement('a');
-      var objectUrl = URL.createObjectURL(blob);
-      link.href = objectUrl;
-      link.download = zipFileNameFrom(resp);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 5000);
+      resp = await fetch(preflightUrl, controller
+        ? { headers: { 'Accept': 'application/json' }, signal: controller.signal }
+        : { headers: { 'Accept': 'application/json' } });
     } catch (e) {
-      zipFailed = true;
-      setFilesMessage((e && e.message) || '下载失败，请稍后重试', true);
-    } finally {
-      if (!zipFallback) {
-        zipBtn.disabled = false;
-        zipBtn.textContent = '打包下载全部';
-        if (zipFailed) {
-          zipProgress.hidden = true;
-          zipBar.style.width = '0%';
-        } else {
-          setTimeout(function () {
-            zipProgress.hidden = true;
-            zipBar.style.width = '0%';
-          }, 600);
-        }
-      }
+      // 预检网络异常不阻断下载，直接交给浏览器
+      window.location.href = url;
+      return;
     }
+    if (handleAuthError(resp.status)) {
+      if (controller) {
+        controller.abort();
+      }
+      zipBtn.disabled = false;
+      zipBtn.textContent = '打包下载全部';
+      return;
+    }
+    if (!resp.ok) {
+      var message = await responseErrorMessage(resp,
+        '下载失败（' + resp.status + '）');
+      if (controller) {
+        controller.abort();
+      }
+      setFilesMessage(message, true);
+      zipBtn.disabled = false;
+      zipBtn.textContent = '打包下载全部';
+      return;
+    }
+    if (controller) {
+      controller.abort();
+    }
+    zipBtn.textContent = '正在打包，请稍候…';
+    window.location.href = url;
+    setTimeout(function () {
+      zipBtn.textContent = '打包下载全部';
+      zipBtn.disabled = false;
+    }, 8000);
   }
 
   async function probeAndDownload(event, link) {

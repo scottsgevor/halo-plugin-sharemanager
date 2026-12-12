@@ -151,4 +151,11 @@ describe('share page copy guards', () => {
     expect(html).toContain("method: 'HEAD'")
     expect(html).not.toContain("'Range': 'bytes=0-0'")
   })
+
+  it('preflights zip downloads without client-side buffering', () => {
+    // ZIP 流式响应无 Content-Length，原缓冲分支不可达；预检 files 接口不触发打包与下载计数
+    expect(html).not.toContain('ZIP_PROGRESS_LIMIT')
+    expect(html).not.toContain('zip-progress')
+    expect(html).toContain("'/files'")
+  })
 })
