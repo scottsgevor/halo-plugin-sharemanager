@@ -70,6 +70,8 @@ const policySaving = ref(false)
 const policies = ref<PolicyOption[]>([])
 const selectedPolicy = ref('')
 const deleteAttachments = ref(true)
+const draftPolicy = ref('')
+const draftDeleteAttachments = ref(true)
 
 const policyOptions = computed(() => [
   { label: '（未选择）', value: '' },
@@ -176,6 +178,8 @@ function openSettings() {
 }
 
 function openPolicy() {
+  draftPolicy.value = selectedPolicy.value
+  draftDeleteAttachments.value = deleteAttachments.value
   policyVisible.value = true
 }
 
@@ -183,9 +187,11 @@ async function savePolicy() {
   policySaving.value = true
   try {
     await saveConfig({
-      attachmentPolicyName: selectedPolicy.value,
-      deleteShareAttachments: deleteAttachments.value,
+      attachmentPolicyName: draftPolicy.value,
+      deleteShareAttachments: draftDeleteAttachments.value,
     })
+    selectedPolicy.value = draftPolicy.value
+    deleteAttachments.value = draftDeleteAttachments.value
     Toast.success('设置已保存')
     policyVisible.value = false
     applyConfig(await getConfig())
@@ -454,14 +460,14 @@ load()
         分享文件将存储在所选 Halo 附件存储策略中（local / S3 / OSS 等）。未配置或策略不存在时上传会被拒绝。
       </p>
       <FormKit
-        v-model="selectedPolicy"
+        v-model="draftPolicy"
         type="select"
         name="attachmentPolicy"
         label="存储策略"
         :options="policyOptions"
       />
       <FormKit
-        v-model="deleteAttachments"
+        v-model="draftDeleteAttachments"
         type="checkbox"
         name="deleteShareAttachments"
         label="删除分享时同时删除上传的附件"
