@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -76,7 +77,8 @@ class ShareConsoleEndpointTest {
             mock(ShareZipService.class),
             shareSettingsService,
             client,
-            protectedAttachmentRegistry);
+            protectedAttachmentRegistry,
+            new ShareLinkVoMapper());
         when(shareSettingsService.current()).thenReturn(
             new ShareSettingsService.PrefixState("share", null, "share", true));
     }
@@ -302,62 +304,15 @@ class ShareConsoleEndpointTest {
         when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
             any(Flux.class), any())).thenReturn(Mono.error(
                 new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "类型不匹配")));
-        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(true));
+        when(attachmentUploadService.cleanup(anyList())).thenReturn(Mono.empty());
 
         var response = endpoint.uploadItems(request);
 
         assertThrows(ResponseStatusException.class, response::block);
         // 上传阶段失败：只回滚本批次已上传附件，appendItems 从未执行
-        verify(attachmentUploadService).deleteAttachment("att-1");
-        verify(protectedAttachmentRegistry).unprotect("att-1", "share01");
+        verify(attachmentUploadService).cleanup(argThat(list -> list.size() == 1
+            && "att-1".equals(list.get(0).getMetadata().getName())));
         verify(shareLinkService, never()).appendItems(anyString(), anyList());
-    }
-
-    @Test
-    @SuppressWarnings("unchecked")
-    void uploadItemsKeepsProtectionWhenRollbackDeleteFails() {
-        var link = new ShareLink();
-        var metadata = new Metadata();
-        metadata.setName("share01");
-        link.setMetadata(metadata);
-        link.getSpec().setTitle("标题");
-        when(shareLinkService.findByName("share01")).thenReturn(Mono.just(link));
-
-        var okFile = mock(FilePart.class);
-        when(okFile.filename()).thenReturn("a.png");
-        when(okFile.headers()).thenReturn(new HttpHeaders());
-        when(okFile.content()).thenReturn(Flux.empty());
-        var badFile = mock(FilePart.class);
-        when(badFile.filename()).thenReturn("b.png");
-        when(badFile.headers()).thenReturn(new HttpHeaders());
-        when(badFile.content()).thenReturn(Flux.empty());
-        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
-        parts.add("files", okFile);
-        parts.add("files", badFile);
-
-        var request = mock(ServerRequest.class);
-        when(request.pathVariable("name")).thenReturn("share01");
-        when(request.multipartData()).thenReturn(Mono.just(parts));
-
-        var attachment = new Attachment();
-        var attMetadata = new Metadata();
-        attMetadata.setName("att-1");
-        attachment.setMetadata(attMetadata);
-        attachment.setSpec(new Attachment.AttachmentSpec());
-        attachment.getSpec().setSize(3L);
-        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
-            any(Flux.class), any())).thenReturn(Mono.just(attachment));
-        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
-            any(Flux.class), any())).thenReturn(Mono.error(
-                new ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "类型不匹配")));
-        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(false));
-
-        var response = endpoint.uploadItems(request);
-
-        assertThrows(ResponseStatusException.class, response::block);
-        verify(attachmentUploadService).deleteAttachment("att-1");
-        // 删除失败时保持保护，避免直链泄露
-        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
     }
 
     @Test
@@ -375,13 +330,13 @@ class ShareConsoleEndpointTest {
             any(Flux.class), any())).thenReturn(Mono.just(att));
         when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
             any(Flux.class), any())).thenReturn(Mono.never());
-        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(true));
+        when(attachmentUploadService.cleanup(anyList())).thenReturn(Mono.empty());
 
         var disposable = endpoint.uploadItems(request).subscribe();
         disposable.dispose();
 
-        verify(attachmentUploadService, timeout(1000)).deleteAttachment("att-1");
-        verify(protectedAttachmentRegistry, timeout(1000)).unprotect("att-1", "share01");
+        verify(attachmentUploadService, timeout(1000)).cleanup(argThat(list ->
+            list.size() == 1 && "att-1".equals(list.get(0).getMetadata().getName())));
         verify(shareLinkService, never()).appendItems(anyString(), anyList());
     }
 
@@ -400,7 +355,7 @@ class ShareConsoleEndpointTest {
         var disposable = endpoint.uploadItems(request).subscribe();
         disposable.dispose();
 
-        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+        verify(attachmentUploadService, never()).cleanup(anyList());
     }
 
     @Test
@@ -412,11 +367,13 @@ class ShareConsoleEndpointTest {
 
         when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
             any(Flux.class), any())).thenReturn(Mono.never());
+        when(attachmentUploadService.cleanup(anyList())).thenReturn(Mono.empty());
 
         var disposable = endpoint.uploadItems(request).subscribe();
         disposable.dispose();
 
-        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+        // 取消发生在首个上传完成前：回滚收到空列表
+        verify(attachmentUploadService, timeout(1000)).cleanup(argThat(list -> list.isEmpty()));
     }
 
     @Test

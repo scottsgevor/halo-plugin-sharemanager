@@ -14,17 +14,14 @@ import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
 import cn.foliagepeer.sharemanager.util.Ids;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -64,6 +61,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private final ReactiveExtensionClient client;
 
     private final ProtectedAttachmentRegistry protectedAttachmentRegistry;
+
+    private final ShareLinkVoMapper voMapper;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -191,8 +190,10 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 .flatMap(result -> Flux.fromIterable(result.getItems())
                     .concatMap(link -> client.fetch(ShareStat.class,
                             link.getMetadata().getName())
-                        .defaultIfEmpty(emptyStat())
-                        .map(stat -> toVo(link, stat, mayRead)))
+                        .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
+                        .map(stat -> voMapper.toVo(link, stat,
+                            mayRead ? shareLinkService.decryptPasswordForAdmin(link)
+                                : null)))
                     .collectList()
                     .map(items -> Map.of(
                         "items", items,
@@ -217,36 +218,11 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             .flatMap(link -> PasswordAccessPolicy.mayReadPassword()
                 .flatMap(mayRead -> client.fetch(ShareStat.class,
                         link.getMetadata().getName())
-                    .defaultIfEmpty(emptyStat())
-                    .map(stat -> toDetailVo(link, stat, mayRead))))
+                    .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
+                    .map(stat -> voMapper.toDetailVo(link, stat,
+                        mayRead ? shareLinkService.decryptPasswordForAdmin(link)
+                            : null))))
             .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
-    }
-
-    public record ItemVo(String id, String path, Long size, String mediaType,
-                         String sourceType, String sourceName, String attachmentName,
-                         String policyName) {
-    }
-
-    public record ShareDetailVo(String name, String title, String description, String slug,
-                                boolean passwordEnabled, String password, Instant expiresAt,
-                                boolean enabled, int itemCount, long totalSize,
-                                Instant createdAt, long accessCount, long downloadCount,
-                                Instant lastAccessAt, List<ItemVo> items) {
-    }
-
-    private ShareDetailVo toDetailVo(ShareLink link, ShareStat stat, boolean includePassword) {
-        var base = toVo(link, stat, includePassword);
-        var itemVos = link.getSpec().getItems() == null ? List.<ItemVo>of()
-            : link.getSpec().getItems().stream()
-                .map(item -> new ItemVo(item.getId(), item.getPath(), item.getSize(),
-                    item.getMediaType(),
-                    item.getSourceType() == null ? null : item.getSourceType().name(),
-                    item.getSourceName(), item.getAttachmentName(), item.getPolicyName()))
-                .toList();
-        return new ShareDetailVo(base.name(), base.title(), base.description(), base.slug(),
-            base.passwordEnabled(), base.password(), base.expiresAt(), base.enabled(),
-            base.itemCount(), base.totalSize(), base.createdAt(), base.accessCount(),
-            base.downloadCount(), base.lastAccessAt(), itemVos);
     }
 
     private Mono<ServerResponse> updateShareLink(ServerRequest request) {
@@ -261,6 +237,10 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private Mono<ServerResponse> deleteShareLink(ServerRequest request) {
         return shareLinkService.delete(request.pathVariable("name"))
             .then(ServerResponse.noContent().build());
+    }
+
+    /** 单个上传结果：附件对象 + 待写入的条目。 */
+    private record UploadedEntry(Attachment attachment, ShareLink.Item item) {
     }
 
     Mono<ServerResponse> uploadItems(ServerRequest request) {
@@ -281,7 +261,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
                             "未选择文件"));
                     }
-                    var saves = new ArrayList<Mono<ShareLink.Item>>();
+                    var saves = new ArrayList<Mono<UploadedEntry>>();
                     for (int i = 0; i < files.size(); i++) {
                         var file = files.get(i);
                         var rawPath = i < paths.size() ? paths.get(i) : file.filename();
@@ -294,14 +274,16 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 var size = attachment.getSpec() == null
                                     || attachment.getSpec().getSize() == null
                                     ? 0L : attachment.getSpec().getSize();
-                                return AttachmentUploadService.toItem(attachment,
-                                    itemPath, size);
+                                return new UploadedEntry(attachment,
+                                    AttachmentUploadService.toItem(attachment,
+                                        itemPath, size));
                             }));
                     }
-                    var uploadedNames = new CopyOnWriteArrayList<String>();
+                    var uploaded = new CopyOnWriteArrayList<Attachment>();
                     var appendStarted = new AtomicBoolean(false);
                     return Flux.concat(saves)
-                        .doOnNext(item -> uploadedNames.add(item.getAttachmentName()))
+                        .doOnNext(entry -> uploaded.add(entry.attachment()))
+                        .map(UploadedEntry::item)
                         .collectList()
                         .flatMap(items -> {
                             appendStarted.set(true);
@@ -312,7 +294,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 // appendItems 内部已按「重读 spec、只删未提交项」清理，此处不得重复删除
                                 return Mono.error(e);
                             }
-                            return rollbackUploaded(name, uploadedNames).then(Mono.error(e));
+                            return attachmentUploadService.cleanup(new ArrayList<>(uploaded))
+                                .then(Mono.error(e));
                         })
                         .doOnCancel(() -> {
                             if (appendStarted.get()) {
@@ -320,47 +303,12 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 return;
                             }
                             // 取消后原订阅已终止，回滚必须独立订阅；快照规避最后一次写入竞争
-                            rollbackUploaded(name, new ArrayList<>(uploadedNames))
+                            attachmentUploadService.cleanup(new ArrayList<>(uploaded))
                                 .subscribe(null, e -> log.warn(
                                     "客户端断开后回滚已上传附件失败: {}", name, e));
                         });
                 }))
             .flatMap(this::respond);
-    }
-
-    /**
-     * 回滚本批次已上传但从未提交到 ShareLink 的附件。
-     *
-     * <p>appendItems 未被调用，本批次条目必然未写入 spec；仍重读一次以防御并发写入。
-     */
-    private Mono<Void> rollbackUploaded(String shareName, List<String> attachmentNames) {
-        if (attachmentNames.isEmpty()) {
-            return Mono.empty();
-        }
-        return shareLinkService.findByName(shareName)
-            .map(link -> {
-                var items = link.getSpec().getItems();
-                var referenced = items == null ? Set.<String>of()
-                    : items.stream()
-                        .map(ShareLink.Item::getAttachmentName)
-                        .filter(Objects::nonNull)
-                        .collect(Collectors.toSet());
-                return attachmentNames.stream()
-                    .filter(name -> !referenced.contains(name))
-                    .toList();
-            })
-            .defaultIfEmpty(attachmentNames)
-            // 分享不存在或读取失败：本批次必然未提交，全部回滚
-            .onErrorResume(e -> Mono.just(attachmentNames))
-            .flatMap(orphans -> Flux.fromIterable(orphans)
-                .concatMap(name -> attachmentUploadService.deleteAttachment(name)
-                    .doOnNext(deleted -> {
-                        if (Boolean.TRUE.equals(deleted)) {
-                            protectedAttachmentRegistry.unprotect(name, shareName);
-                        }
-                    })
-                    .then())
-                .then());
     }
 
     private Mono<ServerResponse> unzipItems(ServerRequest request) {
@@ -486,53 +434,14 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                 .bodyValue(stats));
     }
 
-    private static ShareStat emptyStat() {
-        var stat = new ShareStat();
-        stat.getSpec().setAccessCount(0);
-        stat.getSpec().setDownloadCount(0);
-        return stat;
-    }
-
-    public record ShareLinkVo(String name, String title, String description, String slug,
-                              boolean passwordEnabled, String password, Instant expiresAt,
-                              boolean enabled, int itemCount, long totalSize,
-                              Instant createdAt, long accessCount, long downloadCount,
-                              Instant lastAccessAt) {
-    }
-
     private Mono<ServerResponse> respond(ShareLink link) {
         return PasswordAccessPolicy.mayReadPassword()
             .flatMap(mayRead -> client.fetch(ShareStat.class,
                     link.getMetadata().getName())
-                .defaultIfEmpty(emptyStat())
-                .map(stat -> toVo(link, stat, mayRead)))
+                .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
+                .map(stat -> voMapper.toVo(link, stat,
+                    mayRead ? shareLinkService.decryptPasswordForAdmin(link) : null)))
             .flatMap(vo -> ServerResponse.ok().contentType(APPLICATION_JSON).bodyValue(vo));
-    }
-
-    private ShareLinkVo toVo(ShareLink link, ShareStat stat, boolean includePassword) {
-        var spec = link.getSpec();
-        long totalSize = spec.getItems() == null ? 0
-            : spec.getItems().stream()
-                .map(ShareLink.Item::getSize)
-                .filter(Objects::nonNull)
-                .mapToLong(Long::longValue)
-                .sum();
-        return new ShareLinkVo(
-            link.getMetadata().getName(),
-            spec.getTitle(),
-            spec.getDescription(),
-            spec.getSlug(),
-            spec.isPasswordEnabled(),
-            includePassword ? shareLinkService.decryptPasswordForAdmin(link) : null,
-            spec.getExpiresAt(),
-            spec.isEnabled(),
-            spec.getItems() == null ? 0 : spec.getItems().size(),
-            totalSize,
-            link.getMetadata().getCreationTimestamp(),
-            stat.getSpec().getAccessCount(),
-            stat.getSpec().getDownloadCount(),
-            stat.getSpec().getLastAccessAt()
-        );
     }
 
     private static int parseInt(String value, int fallback) {
