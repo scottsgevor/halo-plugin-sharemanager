@@ -12,6 +12,7 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
+import cn.foliagepeer.sharemanager.service.UploadBatchGuard;
 import cn.foliagepeer.sharemanager.util.Ids;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.util.ArrayList;
@@ -67,6 +68,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
     private final ShareLinkVoMapper voMapper;
 
     private final PasswordAccessPolicy passwordAccessPolicy;
+
+    private final UploadBatchGuard uploadBatchGuard;
 
     @Override
     public RouterFunction<ServerResponse> endpoint() {
@@ -249,6 +252,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     Mono<ServerResponse> uploadItems(ServerRequest request) {
         var name = request.pathVariable("name");
+        uploadBatchGuard.begin(name);
         return shareLinkService.findByName(name)
             .flatMap(link -> request.multipartData()
                 .flatMap(parts -> {
@@ -317,11 +321,13 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 500, TimeUnit.MILLISECONDS);
                         });
                 }))
-            .flatMap(this::respond);
+            .flatMap(this::respond)
+            .doFinally(signal -> uploadBatchGuard.end(name));
     }
 
     private Mono<ServerResponse> unzipItems(ServerRequest request) {
         var name = request.pathVariable("name");
+        uploadBatchGuard.begin(name);
         return shareLinkService.findByName(name)
             .flatMap(link -> request.multipartData()
                 .flatMap(parts -> {
@@ -341,7 +347,8 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                     "ZIP 中没有有效文件"))
                     : Mono.just(items))
                 .flatMap(items -> shareLinkService.appendItems(name, items)))
-            .flatMap(this::respond);
+            .flatMap(this::respond)
+            .doFinally(signal -> uploadBatchGuard.end(name));
     }
 
     public record ImportRequest(List<String> attachmentNames) {
