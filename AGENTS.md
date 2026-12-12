@@ -21,10 +21,10 @@
 - `main` 由 GitHub Ruleset **`main-protection`**（id `28729652`）保护：
   - 必须通过 Pull Request 合入（单人多仓库场景审批数 0）
   - 禁止删除 `main`、禁止 force push
-  - 要求状态检查 `build` 通过，且 `strict_required_status_checks_policy: true`：合并前分支必须已更新到最新 `main`；仓库 `allow_update_branch: false`，没有 "Update branch" 按钮，需手动 `git fetch origin && git rebase origin/main && git push --force-with-lease`
+  - 要求状态检查 `build` 与 `smoke` 通过，且 `strict_required_status_checks_policy: true`：合并前分支必须已更新到最新 `main`；仓库 `allow_update_branch: false`，没有 "Update branch" 按钮，需手动 `git fetch origin && git rebase origin/main && git push --force-with-lease`
   - 仓库当前同时允许 squash 与 rebase 两种合并方式（ruleset `allowed_merge_methods: ["squash","rebase"]`）；团队约定统一使用 **squash**（步骤 6 的 `-t` 规则仅对 squash 有意义）
   - `bypass_actors` 为空：包括仓库所有者在内均不可绕过
-- 若 CI workflow 或 job 更名（当前检查名：`build`），必须同步更新 Ruleset 的 `required_status_checks`，否则 PR 将无法合并。
+- 若 CI workflow 或 job 更名（当前检查名：`build`、`smoke`），必须同步更新 Ruleset 的 `required_status_checks`，否则 PR 将无法合并。
 - 确需重写历史：先将 Ruleset 的 `enforcement` 置为 `disabled`，完成后恢复 `active`。
 
 ### 风险提示
