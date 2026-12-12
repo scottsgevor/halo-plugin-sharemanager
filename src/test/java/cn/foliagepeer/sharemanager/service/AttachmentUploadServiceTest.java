@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -104,6 +105,26 @@ class AttachmentUploadServiceTest {
             .get(ShareManagerConstants.LABEL_SHARE_ATTACHMENT));
         verify(protectedAttachmentRegistry).protect(eq(attachment),
             eq(ShareLink.SourceType.UPLOADED), eq("share001"));
+    }
+
+    @Test
+    void uploadCleansAttachmentWhenCancelledBeforeTagging() {
+        when(client.fetch(Group.class, "share-share001"))
+            .thenReturn(Mono.just(group("share-share001")));
+        when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
+        var attachment = attachment("att-cancel", "p");
+        when(attachmentService.upload(eq("p"), eq("share-share001"), anyString(),
+            anyFlux(), any())).thenReturn(Mono.just(attachment));
+        // 首次 fetch（tagAttachment）挂起模拟取消；随后 deleteAttachment 的 fetch 返回附件
+        when(client.fetch(Attachment.class, "att-cancel"))
+            .thenReturn(Mono.never(), Mono.just(attachment));
+        when(client.delete(any(Attachment.class))).thenReturn(Mono.just(attachment));
+
+        var disposable = service.upload("share001", "标题", "a.png",
+            Flux.empty(), MediaType.IMAGE_PNG).subscribe();
+        disposable.dispose();
+
+        verify(client, timeout(1000)).delete(any(Attachment.class));
     }
 
     @Test

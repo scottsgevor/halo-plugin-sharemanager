@@ -34,8 +34,10 @@ test.describe('share page: download statistics', () => {
     await expect(page.locator('.file')).toHaveCount(1)
 
     const singleDownload = page.waitForEvent('download')
-    await page.getByText('下载').first().click()
-    expect(await (await singleDownload).path()).toBeTruthy()
+    await page.locator('.file').getByText('下载', { exact: true }).first().click()
+    const single = await singleDownload
+    expect(single.suggestedFilename()).toBe('count.png')
+    expect(await single.path()).toBeTruthy()
     await expect
       .poll(() => downloadCount(api, share.name), { timeout: 10_000 })
       .toBe(before + 1)

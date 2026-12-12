@@ -42,9 +42,9 @@ test.describe('share page: prototype directory names', () => {
     await expect(page.getByText('root.png')).toBeVisible()
 
     const downloadPromise = page.waitForEvent('download')
-    await page.getByText('下载').first().click()
+    await page.locator('.file').getByText('下载', { exact: true }).first().click()
     const download = await downloadPromise
-    expect(download.suggestedFilename()).toBeTruthy()
+    expect(download.suggestedFilename()).toBe('root.png')
     expect(await download.path()).toBeTruthy()
   })
 })
