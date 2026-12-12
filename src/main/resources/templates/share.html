@@ -440,7 +440,7 @@
       countEl.textContent = '0 / ' + allItems.length + ' 个文件';
       return;
     }
-    var groups = {};
+    var groups = Object.create(null);
     var order = [];
     visible.forEach(function (item) {
       var path = item.path || item.id;

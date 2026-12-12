@@ -138,4 +138,11 @@ describe('share page copy guards', () => {
   it('does not embed or receive the extraction code from the server', () => {
     expect(html).not.toContain('data-password')
   })
+
+  it('groups directories with a null-prototype object', () => {
+    // 目录名可能命中 Object.prototype 成员（constructor / toString / __proto__ 等），
+    // 普通对象会让 if (!groups[dir]) 读到继承真值并跳过初始化，随后 push 抛 TypeError
+    expect(html).not.toContain('var groups = {}')
+    expect(html).toMatch(/var\s+groups\s*=\s*Object\.create\(null\)/)
+  })
 })
