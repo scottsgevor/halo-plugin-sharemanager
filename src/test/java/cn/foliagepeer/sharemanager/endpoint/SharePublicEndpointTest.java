@@ -330,6 +330,27 @@ class SharePublicEndpointTest {
     }
 
     @Test
+    void mixedRangeWithUnsatisfiableSegmentReturns416(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "range-", ".bin");
+        Files.write(file, new byte[1000]);
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "b.bin", MediaType.APPLICATION_OCTET_STREAM)));
+
+        for (var range : List.of("bytes=0-9,5000-", "bytes=5000-,0-9")) {
+            var response = endpoint.downloadSingle(downloadRequest(HttpMethod.GET, range),
+                "share01", share("demo", false), List.of(item), "i1").block();
+
+            assertEquals(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, response.statusCode(),
+                range);
+            assertEquals("bytes */1000",
+                response.headers().getFirst(HttpHeaders.CONTENT_RANGE), range);
+        }
+        verify(shareStatsService, never()).recordDownload(any());
+        verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
     void satisfiableMultiRangeStillCountsAsDownload(@TempDir Path dir) throws Exception {
         var file = Files.createTempFile(dir, "range-", ".bin");
         Files.write(file, new byte[1000]);
