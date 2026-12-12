@@ -202,6 +202,21 @@ public class ShareSettingsService {
         appliedVersion.set(Long.MIN_VALUE);
     }
 
+    /**
+     * 写入路径专用：刚由本进程 client.update 返回的配置是权威副本，
+     * 先推进已应用版本再走统一门控，避免删除重建（低版本）或并发 watcher 事件
+     * 导致本次写入被当作过期快照丢弃。
+     */
+    public synchronized void applyConfigMapFromWrite(ConfigMap configMap) {
+        if (configMap != null && configMap.getMetadata() != null) {
+            var version = configMap.getMetadata().getVersion();
+            if (version != null) {
+                appliedVersion.accumulateAndGet(version, Math::max);
+            }
+        }
+        applyConfigMap(configMap);
+    }
+
     public PrefixState current() {
         return state.get();
     }
@@ -299,7 +314,7 @@ public class ShareSettingsService {
             .retryWhen(Retry.backoff(5, Duration.ofMillis(100))
                 .filter(ShareSettingsService::isWriteConflict))
             // 直接用写入返回的最新 ConfigMap 刷新缓存，不经 settingFetcher（其缓存可能滞后于本次写入）
-            .doOnNext(this::applyConfigMap)
+            .doOnNext(this::applyConfigMapFromWrite)
             .then();
     }
 

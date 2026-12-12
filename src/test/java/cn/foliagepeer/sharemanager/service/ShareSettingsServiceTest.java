@@ -429,6 +429,22 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapFromWriteAppliesEvenWhenVersionLowerThanApplied() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(19L, "{\"sharePrefix\":\"pub\"}"));
+        // 删除重建后 PUT 的写入结果版本从低值开始，写入路径仍应生效
+        service.applyConfigMapFromWrite(
+            configMapWithVersion(2L, "{\"sharePrefix\":\"written\"}"));
+        assertEquals("written", service.currentPrefix());
+
+        // 之后的更旧 watcher 事件仍被门控丢弃
+        service.applyConfigMap(configMapWithVersion(1L, "{\"sharePrefix\":\"stale\"}"));
+        assertEquals("written", service.currentPrefix());
+    }
+
+    @Test
     void applyConfigMapWithNullVersionAlwaysApplies() {
         var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
             mock(ReactiveExtensionClient.class));
