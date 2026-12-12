@@ -56,6 +56,8 @@ public class ShareManagerPlugin extends BasePlugin {
 
     private Disposable indexRetryUntilReadyTask;
 
+    private Disposable migrateLegacyTask;
+
     public ShareManagerPlugin(PluginContext pluginContext,
         SchemeManager schemeManager,
         ShareSettingsService shareSettingsService,
@@ -105,7 +107,8 @@ public class ShareManagerPlugin extends BasePlugin {
             },
             1, 24, TimeUnit.HOURS);
         // 延迟执行，避免插件刚启动时索引未就绪导致 listAll 空跑
-        Schedulers.parallel().schedule(() -> shareLinkService.migrateLegacyFingerprints()
+        migrateLegacyTask = Schedulers.parallel().schedule(
+            () -> shareLinkService.migrateLegacyFingerprints()
                 .subscribe(result -> { }, e -> log.warn("提取码指纹后台迁移失败", e)),
             30, TimeUnit.SECONDS);
         // 直链保护索引：立即重建，30 秒后兜底重试一次，此后每 24 小时重建
@@ -153,6 +156,8 @@ public class ShareManagerPlugin extends BasePlugin {
         indexRebuildTask = null;
         disposeTask(indexRetryUntilReadyTask);
         indexRetryUntilReadyTask = null;
+        disposeTask(migrateLegacyTask);
+        migrateLegacyTask = null;
         protectedAttachmentRegistry.clear();
         schemeManager.unregister(Scheme.buildFromType(ShareLink.class));
         schemeManager.unregister(Scheme.buildFromType(ShareStat.class));
