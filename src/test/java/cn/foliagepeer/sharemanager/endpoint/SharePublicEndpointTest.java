@@ -297,6 +297,55 @@ class SharePublicEndpointTest {
     }
 
     @Test
+    void unsatisfiableRangeReturns416WithContentRange(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "range-", ".bin");
+        Files.write(file, new byte[1000]);
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "b.bin", MediaType.APPLICATION_OCTET_STREAM)));
+
+        var response = endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=1000-"),
+            "share01", share("demo", false), List.of(item), "i1").block();
+
+        assertEquals(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, response.statusCode());
+        assertEquals("bytes */1000", response.headers().getFirst(HttpHeaders.CONTENT_RANGE));
+        verify(shareStatsService, never()).recordDownload(any());
+        verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
+    void malformedRangeReturns416WithContentRange(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "range-", ".bin");
+        Files.write(file, new byte[1000]);
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "b.bin", MediaType.APPLICATION_OCTET_STREAM)));
+
+        var response = endpoint.downloadSingle(downloadRequest(HttpMethod.GET, "bytes=abc"),
+            "share01", share("demo", false), List.of(item), "i1").block();
+
+        assertEquals(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE, response.statusCode());
+        assertEquals("bytes */1000", response.headers().getFirst(HttpHeaders.CONTENT_RANGE));
+        verify(shareStatsService, never()).recordDownload(any());
+    }
+
+    @Test
+    void satisfiableMultiRangeStillCountsAsDownload(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "range-", ".bin");
+        Files.write(file, new byte[1000]);
+        var item = item("i1");
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "b.bin", MediaType.APPLICATION_OCTET_STREAM)));
+
+        var response = endpoint.downloadSingle(
+            downloadRequest(HttpMethod.GET, "bytes=0-1,4-5"),
+            "share01", share("demo", false), List.of(item), "i1").block();
+
+        assertEquals(HttpStatus.OK, response.statusCode());
+        verify(shareStatsService).recordDownload("share01");
+    }
+
+    @Test
     void headOnSingleFileReturns200WithoutStats(@TempDir Path dir) throws Exception {
         var file = Files.createTempFile(dir, "share-", ".txt");
         Files.writeString(file, "hello");
