@@ -89,6 +89,7 @@ export async function uploadFiles(
   files: File[],
   paths: string[],
   onProgress?: (percent: number) => void,
+  signal?: AbortSignal,
 ): Promise<ShareLinkVo> {
   const form = new FormData()
   files.forEach((file) => form.append('files', file))
@@ -97,6 +98,7 @@ export async function uploadFiles(
     `${CONSOLE_API}/sharelinks/${encodeURIComponent(name)}/upload`,
     form,
     {
+      signal,
       onUploadProgress: (event) => {
         if (onProgress && event.total) {
           onProgress(Math.round((event.loaded / event.total) * 100))
