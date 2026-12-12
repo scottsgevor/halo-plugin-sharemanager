@@ -105,8 +105,47 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void appendItemsSkipsDuplicateImportedReference() {
+        var existing = importedItem("item0010", "att-10");
+        var duplicate = importedItem("item0011", "att-10");
+        var link = sampleLink("share0028");
+        link.getSpec().setItems(new java.util.ArrayList<>(List.of(existing)));
+        when(client.fetch(ShareLink.class, "share0028"))
+            .thenAnswer(invocation -> Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.appendItems("share0028", List.of(duplicate)).block();
+
+        assertEquals(1, link.getSpec().getItems().size());
+        assertEquals("item0010", link.getSpec().getItems().get(0).getId());
+    }
+
+    @Test
+    void removeItemKeepsCleanupWhenAnotherItemReferencesAttachment() {
+        var first = importedItem("item0012", "att-12");
+        var second = importedItem("item0013", "att-12");
+        var link = sampleLink("share0029");
+        link.getSpec().setItems(new java.util.ArrayList<>(List.of(first, second)));
+        when(client.fetch(ShareLink.class, "share0029"))
+            .thenAnswer(invocation -> Mono.just(link));
+        when(client.update(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(statsService.deleteFileStat("share0029", "item0012"))
+            .thenReturn(Mono.empty());
+
+        service.removeItem("share0029", "item0012").block();
+
+        verify(protectedAttachmentRegistry, never()).unprotect(anyString(), anyString());
+        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+        verify(attachmentUploadService, never()).retainAttachment(anyString());
+    }
+
+    @Test
     void deleteRemovesAttachmentsWhenSettingEnabled() {
         var link = sampleLink("share0021");
+        link.getSpec().setItems(new java.util.ArrayList<>(
+            List.of(importedItem("itemi001", "att-imp"))));
         when(client.fetch(ShareLink.class, "share0021")).thenReturn(Mono.just(link));
         when(client.delete(link)).thenReturn(Mono.just(link));
         when(attachmentUploadService.shouldDelete()).thenReturn(true);
@@ -119,6 +158,8 @@ class ShareLinkServiceTest {
         verify(attachmentUploadService).deleteShareAttachmentsAndGroup("share0021");
         verify(attachmentUploadService, never())
             .retainShareAttachmentsAndDeleteGroup(anyString());
+        // 导入引用随分享删除统一释放
+        verify(protectedAttachmentRegistry).unprotect("att-imp", "share0021");
     }
 
     @Test

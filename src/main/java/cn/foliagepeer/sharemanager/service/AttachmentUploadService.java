@@ -322,7 +322,16 @@ public class AttachmentUploadService {
     public Mono<Void> deleteShareAttachmentsAndGroup(String shareName) {
         var groupName = groupName(shareName);
         return attachmentsOfShare(shareName)
-            .concatMap(attachment -> deleteAttachment(attachment.getMetadata().getName()))
+            .concatMap(attachment -> {
+                var attachmentName = attachment.getMetadata().getName();
+                return deleteAttachment(attachmentName)
+                    .doOnNext(deleted -> {
+                        // 仅删除成功才释放直链保护；失败保持保护，等待孤儿扫描重试
+                        if (Boolean.TRUE.equals(deleted)) {
+                            protectedAttachmentRegistry.unprotect(attachmentName, shareName);
+                        }
+                    });
+            })
             .collectList()
             .doOnNext(results -> logCleanupResult("清理分享附件", results))
             .onErrorResume(e -> {

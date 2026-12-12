@@ -186,10 +186,21 @@ public class ShareLinkService {
                 var items = new ArrayList<>(link.getSpec().getItems() == null
                     ? List.<ShareLink.Item>of() : link.getSpec().getItems());
                 var paths = new HashSet<String>();
+                var referencedAttachments = new HashSet<String>();
                 for (var item : items) {
                     paths.add(item.getPath());
+                    if (item.getSourceType() == ShareLink.SourceType.ATTACHMENT
+                        && StringUtils.hasText(item.getAttachmentName())) {
+                        referencedAttachments.add(item.getAttachmentName());
+                    }
                 }
                 for (var item : newItems) {
+                    // 同一附件在同一分享内只保留一个引用，避免重复导入
+                    if (item.getSourceType() == ShareLink.SourceType.ATTACHMENT
+                        && StringUtils.hasText(item.getAttachmentName())
+                        && !referencedAttachments.add(item.getAttachmentName())) {
+                        continue;
+                    }
                     item.setPath(FileNames.uniquePath(item.getPath(), paths));
                     paths.add(item.getPath());
                     items.add(item);
@@ -258,7 +269,12 @@ public class ShareLinkService {
             items.remove(target);
             link.getSpec().setItems(items);
             return client.update(link)
-                .flatMap(updated -> cleanupRemovedItem(name, target).thenReturn(updated));
+                .flatMap(updated -> {
+                    var stillReferenced = hasRemainingReference(updated.getSpec().getItems(),
+                        target.getAttachmentName());
+                    return cleanupRemovedItem(name, target, stillReferenced)
+                        .thenReturn(updated);
+                });
         })).flatMap(updated -> statsService.deleteFileStat(name, itemId)
             .onErrorResume(e -> {
                 log.warn("清理文件统计失败: {}-{}", name, itemId, e);
@@ -267,9 +283,20 @@ public class ShareLinkService {
             .thenReturn(updated));
     }
 
-    private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item) {
+    private static boolean hasRemainingReference(List<ShareLink.Item> remaining,
+                                           String attachmentName) {
+        if (!StringUtils.hasText(attachmentName) || remaining == null) {
+            return false;
+        }
+        return remaining.stream()
+            .anyMatch(item -> attachmentName.equals(item.getAttachmentName()));
+    }
+
+    private Mono<Void> cleanupRemovedItem(String shareName, ShareLink.Item item,
+                                          boolean stillReferenced) {
         var attachmentName = item.getAttachmentName();
-        if (attachmentName == null) {
+        if (attachmentName == null || stillReferenced) {
+            // 仍有条目引用同一附件：保留附件与直链保护
             return Mono.empty();
         }
         // 引用（ATTACHMENT 来源）：附件本身不动，仅移除该分享的引用
@@ -297,13 +324,25 @@ public class ShareLinkService {
 
     public Mono<Void> delete(String name) {
         return findByName(name)
-            .flatMap(link -> client.delete(link)
-                .then(Mono.defer(() -> attachmentUploadService.shouldDelete()
-                    ? attachmentUploadService.deleteShareAttachmentsAndGroup(name)
-                    : attachmentUploadService.retainShareAttachmentsAndDeleteGroup(name)))
-                .then(Mono.fromRunnable(() -> protectedAttachmentRegistry
-                    .unprotectShare(name)))
-                .then(statsService.deleteStats(name)));
+            .flatMap(link -> {
+                var importedAttachments = link.getSpec().getItems() == null
+                    ? List.<String>of()
+                    : link.getSpec().getItems().stream()
+                        .filter(item -> item.getSourceType()
+                            == ShareLink.SourceType.ATTACHMENT)
+                        .map(ShareLink.Item::getAttachmentName)
+                        .filter(StringUtils::hasText)
+                        .distinct()
+                        .toList();
+                return client.delete(link)
+                    .then(Mono.defer(() -> attachmentUploadService.shouldDelete()
+                        ? attachmentUploadService.deleteShareAttachmentsAndGroup(name)
+                        : attachmentUploadService.retainShareAttachmentsAndDeleteGroup(name)))
+                    // 上传附件在清理成功时逐个释放；导入引用随分享删除统一释放
+                    .then(Mono.fromRunnable(() -> importedAttachments.forEach(attachment ->
+                        protectedAttachmentRegistry.unprotect(attachment, name))))
+                    .then(statsService.deleteStats(name));
+            });
     }
 
     public record FingerprintMigrationResult(long scanned, long migrated, long failed) {

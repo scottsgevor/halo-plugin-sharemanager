@@ -190,6 +190,30 @@ class AttachmentUploadServiceTest {
         verify(client, times(3)).delete(any(Attachment.class));
         verify(client).delete(group);
         verify(client, never()).delete(other);
+        verify(protectedAttachmentRegistry).unprotect("att-a", "share001");
+        verify(protectedAttachmentRegistry).unprotect("att-b", "share001");
+        verify(protectedAttachmentRegistry).unprotect("att-c", "share001");
+    }
+
+    @Test
+    void deleteShareAttachmentsAndGroupKeepsProtectionWhenDeleteFails() {
+        var failing = groupAttachment("att-a");
+        var ok = groupAttachment("att-b");
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(failing, ok));
+        stubFetch(failing, ok);
+        when(client.delete(failing)).thenReturn(Mono.error(new RuntimeException("boom")));
+        when(client.delete(ok))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        var group = group("share-share001");
+        when(client.fetch(Group.class, "share-share001")).thenReturn(Mono.just(group));
+        when(client.delete(any(Group.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.deleteShareAttachmentsAndGroup("share001").block();
+
+        verify(protectedAttachmentRegistry, never()).unprotect("att-a", "share001");
+        verify(protectedAttachmentRegistry).unprotect("att-b", "share001");
     }
 
     @Test

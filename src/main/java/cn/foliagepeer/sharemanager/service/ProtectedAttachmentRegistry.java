@@ -156,20 +156,6 @@ public class ProtectedAttachmentRegistry {
         }
     }
 
-    public void unprotectShare(String shareName) {
-        if (!StringUtils.hasText(shareName)) {
-            return;
-        }
-        synchronized (lock) {
-            for (var entry : new ArrayList<>(snapshot.byPath().entrySet())) {
-                if (entry.getValue().shareNames().contains(shareName)) {
-                    // 通过 unprotect 同步记录重放变更（synchronized 可重入）
-                    unprotect(entry.getValue().attachmentName(), shareName);
-                }
-            }
-        }
-    }
-
     /** 标记插件启动时刻，fail-closed 窗口自此起算，并重置超时告警标志。 */
     public void markStarted() {
         markStarted(Instant.now());
