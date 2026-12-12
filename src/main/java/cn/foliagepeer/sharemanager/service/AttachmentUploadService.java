@@ -86,7 +86,12 @@ public class AttachmentUploadService {
                     .doOnNext(att -> protectedAttachmentRegistry.protect(att,
                         ShareLink.SourceType.UPLOADED, shareName))
                     .onErrorResume(e -> deleteAttachment(
-                        attachment.getMetadata().getName()).then(Mono.error(e)))));
+                        attachment.getMetadata().getName()).then(Mono.error(e)))
+                    // 客户端在打 label 前断开：存储侧可能已创建附件记录，需独立清理
+                    .doOnCancel(() -> deleteAttachment(attachment.getMetadata().getName())
+                        .subscribe(null, e -> log.warn(
+                            "上传取消后清理附件失败: {}",
+                            attachment.getMetadata().getName(), e)))));
     }
 
     /**

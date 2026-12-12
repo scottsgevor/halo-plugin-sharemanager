@@ -107,6 +107,26 @@ class AttachmentUploadServiceTest {
     }
 
     @Test
+    void uploadCleansAttachmentWhenCancelledBeforeTagging() {
+        when(client.fetch(Group.class, "share-share001"))
+            .thenReturn(Mono.just(group("share-share001")));
+        when(settingsService.attachmentPolicyName()).thenReturn(Mono.just("p"));
+        var attachment = attachment("att-cancel", "p");
+        when(attachmentService.upload(eq("p"), eq("share-share001"), anyString(),
+            anyFlux(), any())).thenReturn(Mono.just(attachment));
+        // 首次 fetch（tagAttachment）挂起模拟取消；随后 deleteAttachment 的 fetch 返回附件
+        when(client.fetch(Attachment.class, "att-cancel"))
+            .thenReturn(Mono.never(), Mono.just(attachment));
+        when(client.delete(any(Attachment.class))).thenReturn(Mono.just(attachment));
+
+        var disposable = service.upload("share001", "标题", "a.png",
+            Flux.empty(), MediaType.IMAGE_PNG).subscribe();
+        disposable.dispose();
+
+        verify(client, timeout(1000)).delete(any(Attachment.class));
+    }
+
+    @Test
     void storageFileNameIsUnguessable() {
         var first = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
         var second = AttachmentUploadService.storageFileNameOf("dir/期末试卷.pdf");
