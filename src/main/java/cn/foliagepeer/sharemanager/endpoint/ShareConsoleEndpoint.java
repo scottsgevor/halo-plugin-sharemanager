@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -297,7 +298,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                     itemPath, size);
                             }));
                     }
-                    var uploadedNames = new ArrayList<String>();
+                    var uploadedNames = new CopyOnWriteArrayList<String>();
                     var appendStarted = new AtomicBoolean(false);
                     return Flux.concat(saves)
                         .doOnNext(item -> uploadedNames.add(item.getAttachmentName()))
@@ -312,6 +313,16 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                                 return Mono.error(e);
                             }
                             return rollbackUploaded(name, uploadedNames).then(Mono.error(e));
+                        })
+                        .doOnCancel(() -> {
+                            if (appendStarted.get()) {
+                                // appendItems 已在落库，不介入，避免与正在写入的 spec 竞争
+                                return;
+                            }
+                            // 取消后原订阅已终止，回滚必须独立订阅；快照规避最后一次写入竞争
+                            rollbackUploaded(name, new ArrayList<>(uploadedNames))
+                                .subscribe(null, e -> log.warn(
+                                    "客户端断开后回滚已上传附件失败: {}", name, e));
                         });
                 }))
             .flatMap(this::respond);

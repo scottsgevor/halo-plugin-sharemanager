@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -360,6 +361,65 @@ class ShareConsoleEndpointTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsRollsBackOnCancel() {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+
+        var first = filePart("a.png");
+        var second = filePart("b.png");
+        var request = uploadRequest(first, second);
+
+        var att = attachment("att-1");
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.just(att));
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("b.png"),
+            any(Flux.class), any())).thenReturn(Mono.never());
+        when(attachmentUploadService.deleteAttachment("att-1")).thenReturn(Mono.just(true));
+
+        var disposable = endpoint.uploadItems(request).subscribe();
+        disposable.dispose();
+
+        verify(attachmentUploadService, timeout(1000)).deleteAttachment("att-1");
+        verify(protectedAttachmentRegistry, timeout(1000)).unprotect("att-1", "share01");
+        verify(shareLinkService, never()).appendItems(anyString(), anyList());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsDoesNotRollBackOnCancelDuringAppend() {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        var request = uploadRequest(filePart("a.png"));
+
+        var att = attachment("att-1");
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.just(att));
+        when(shareLinkService.appendItems(eq("share01"), anyList())).thenReturn(Mono.never());
+
+        var disposable = endpoint.uploadItems(request).subscribe();
+        disposable.dispose();
+
+        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void uploadItemsRollsBackOnCancelWithEmptyBatch() {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        var request = uploadRequest(filePart("a.png"));
+
+        when(attachmentUploadService.upload(eq("share01"), anyString(), eq("a.png"),
+            any(Flux.class), any())).thenReturn(Mono.never());
+
+        var disposable = endpoint.uploadItems(request).subscribe();
+        disposable.dispose();
+
+        verify(attachmentUploadService, never()).deleteAttachment(anyString());
+    }
+
+    @Test
     void importRejectsAttachmentOwnedByAnotherShare() {
         var attachment = attachment("att-1");
         attachment.getMetadata().setLabels(Map.of(
@@ -524,5 +584,24 @@ class ShareConsoleEndpointTest {
         link.getSpec().setTitle(title);
         link.getSpec().setSlug("s");
         return link;
+    }
+
+    private static ServerRequest uploadRequest(FilePart... files) {
+        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
+        for (var file : files) {
+            parts.add("files", file);
+        }
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        when(request.multipartData()).thenReturn(Mono.just(parts));
+        return request;
+    }
+
+    private static FilePart filePart(String filename) {
+        var file = mock(FilePart.class);
+        when(file.filename()).thenReturn(filename);
+        when(file.headers()).thenReturn(new HttpHeaders());
+        when(file.content()).thenReturn(Flux.empty());
+        return file;
     }
 }

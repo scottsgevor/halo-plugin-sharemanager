@@ -8,7 +8,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.buffer.DataBuffer;
@@ -40,7 +42,14 @@ public class AttachmentUploadService {
 
     public static final String GROUP_PREFIX = "share-";
 
+    /** 分享已不存在时的宽限期（沿用既有保守阈值）。 */
     private static final Duration ORPHAN_MIN_AGE = Duration.ofHours(24);
+
+    /**
+     * 分享仍在但条目未引用时的宽限期。
+     * 必须显著大于单个上传批次的正常耗时，否则会误删进行中的批次文件。
+     */
+    private static final Duration UNREFERENCED_MIN_AGE = Duration.ofMinutes(15);
 
     /** 仅对创建时间在该窗口内的附件等待 finalizer：更早的附件 reconciler 早已处理完。 */
     private static final Duration RECENT_WINDOW = Duration.ofSeconds(60);
@@ -407,7 +416,11 @@ public class AttachmentUploadService {
         return shareSettingsService.shouldDeleteShareAttachments();
     }
 
-    /** 扫描并清理孤儿附件：带分享 label 但对应 ShareLink 已不存在，且无保留标记。 */
+    /** 分享状态快照：是否存在 + 该分享条目引用的附件名集合。 */
+    private record ShareState(boolean exists, Set<String> referenced) {
+    }
+
+    /** 扫描并清理孤儿附件：带分享 label、无保留标记、且未被分享条目引用的附件。 */
     public Mono<Long> cleanupOrphanAttachments() {
         var options = ListOptions.builder()
             .labelSelector()
@@ -416,8 +429,7 @@ public class AttachmentUploadService {
             .build();
         return client.listAll(Attachment.class, options, Sort.unsorted())
             .filter(attachment -> !isRetained(attachment))
-            .filter(AttachmentUploadService::isOldEnough)
-            .concatMap(this::deleteIfShareGone)
+            .concatMap(this::deleteIfOrphan)
             .filter(Boolean::booleanValue)
             .count()
             .doOnNext(count -> {
@@ -427,26 +439,46 @@ public class AttachmentUploadService {
             });
     }
 
-    private Mono<Boolean> deleteIfShareGone(Attachment attachment) {
+    private Mono<Boolean> deleteIfOrphan(Attachment attachment) {
+        var attachmentName = attachment.getMetadata().getName();
         var shareName = shareNameOf(attachment);
         if (!StringUtils.hasText(shareName)) {
             return Mono.just(false);
         }
         return client.fetch(ShareLink.class, shareName)
-            .hasElement()
-            // 查询失败时按「仍存在」处理，避免误删正常附件
+            .map(link -> new ShareState(true, referencedNames(link)))
+            .defaultIfEmpty(new ShareState(false, Set.of()))
+            // 读取失败时按「存在且已引用」处理，避免误删正常附件
             .onErrorResume(e -> {
-                log.warn("检查分享是否存在失败，跳过孤儿清理: {}", shareName, e);
-                return Mono.just(true);
+                log.warn("读取分享失败，跳过孤儿清理: {}", shareName, e);
+                return Mono.just(new ShareState(true, Set.of(attachmentName)));
             })
-            .flatMap(exists -> exists ? Mono.just(false)
-                : deleteAttachment(attachment.getMetadata().getName())
+            .flatMap(state -> {
+                if (state.referenced().contains(attachmentName)) {
+                    return Mono.just(false);
+                }
+                var grace = state.exists() ? UNREFERENCED_MIN_AGE : ORPHAN_MIN_AGE;
+                if (!isOldEnough(attachment, grace)) {
+                    return Mono.just(false);
+                }
+                return deleteAttachment(attachmentName)
                     .doOnNext(deleted -> {
                         if (Boolean.TRUE.equals(deleted)) {
-                            protectedAttachmentRegistry.unprotect(
-                                attachment.getMetadata().getName(), shareName);
+                            protectedAttachmentRegistry.unprotect(attachmentName, shareName);
                         }
-                    }));
+                    });
+            });
+    }
+
+    private static Set<String> referencedNames(ShareLink link) {
+        var items = link.getSpec() == null ? null : link.getSpec().getItems();
+        if (items == null) {
+            return Set.of();
+        }
+        return items.stream()
+            .map(ShareLink.Item::getAttachmentName)
+            .filter(StringUtils::hasText)
+            .collect(Collectors.toSet());
     }
 
     private Flux<Attachment> attachmentsOfShare(String shareName) {
@@ -467,10 +499,10 @@ public class AttachmentUploadService {
             });
     }
 
-    private static boolean isOldEnough(Attachment attachment) {
+    private static boolean isOldEnough(Attachment attachment, Duration minAge) {
         var created = attachment.getMetadata().getCreationTimestamp();
         // creationTimestamp 缺失时保守跳过，避免误删在途附件
-        return created != null && created.isBefore(Instant.now().minus(ORPHAN_MIN_AGE));
+        return created != null && created.isBefore(Instant.now().minus(minAge));
     }
 
     private static boolean isRetained(Attachment attachment) {

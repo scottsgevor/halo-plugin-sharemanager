@@ -28,6 +28,11 @@ spec:
           label: 同时保护从附件库导入的直链
           value: false
           help: "开启后，从附件库导入到分享的本地附件同样禁止直链访问（默认关闭，避免影响公开文章中的插图）。仅对 local 存储策略生效。"
+        - $formkit: checkbox
+          name: autoCleanOrphanAttachments
+          label: 自动清理孤儿分享附件
+          value: true
+          help: "开启后，插件每 24 小时扫描一次带分享归属标记但未被任何分享条目引用的附件（含分享已不存在、以及分享仍在但条目里没有的），并自动删除。关闭后仅停止该后台定时扫描；上传失败回滚与客户端断开回滚始终生效，不受此开关影响。"
         - $formkit: text
           name: trustedProxyCidrs
           label: 可信代理网段

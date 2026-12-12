@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipEntry;
@@ -170,7 +171,7 @@ public class ShareZipService {
         }
         var paths = new HashSet<String>();
         var totalBytes = new AtomicLong();
-        var uploaded = new ArrayList<Attachment>();
+        var uploaded = new CopyOnWriteArrayList<Attachment>();
         var items = new ArrayList<ShareLink.Item>();
         return Mono.fromCallable(() -> Collections.list(zip.entries()))
             .subscribeOn(Schedulers.boundedElastic())
@@ -192,8 +193,11 @@ public class ShareZipService {
                     .then();
             })
             .collectList()
-            .onErrorResume(e -> uploadService.cleanup(uploaded)
+            .onErrorResume(e -> uploadService.cleanup(new ArrayList<>(uploaded))
                 .then(Mono.error(e)))
+            .doOnCancel(() -> uploadService.cleanup(new ArrayList<>(uploaded))
+                .subscribe(null, e -> log.warn(
+                    "ZIP 解压中断后清理已上传附件失败: {}", shareName, e)))
             .thenReturn(items);
     }
 

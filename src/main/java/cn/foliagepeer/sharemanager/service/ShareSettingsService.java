@@ -73,6 +73,9 @@ public class ShareSettingsService {
     private final AtomicReference<Boolean> protectImportedAttachments =
         new AtomicReference<>(false);
 
+    private final AtomicReference<Boolean> autoCleanOrphanAttachments =
+        new AtomicReference<>(true);
+
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
         this.settingFetcher = settingFetcher;
@@ -81,7 +84,8 @@ public class ShareSettingsService {
 
     public record BasicSettings(String sharePrefix, String attachmentPolicyName,
                                 Boolean deleteShareAttachments, String trustedProxyCidrs,
-                                Boolean protectImportedAttachments) {
+                                Boolean protectImportedAttachments,
+                                Boolean autoCleanOrphanAttachments) {
     }
 
     private static final int MAX_TRUSTED_PROXIES = 16;
@@ -138,6 +142,9 @@ public class ShareSettingsService {
             settings == null ? null : settings.trustedProxyCidrs()));
         protectImportedAttachments.set(settings != null
             && Boolean.TRUE.equals(settings.protectImportedAttachments()));
+        autoCleanOrphanAttachments.set(settings == null
+            || settings.autoCleanOrphanAttachments() == null
+            || settings.autoCleanOrphanAttachments());
     }
 
     private static List<ClientIpResolver.Cidr> parseTrustedProxies(String raw) {
@@ -209,6 +216,11 @@ public class ShareSettingsService {
 
     public boolean shouldProtectImportedAttachments() {
         return Boolean.TRUE.equals(protectImportedAttachments.get());
+    }
+
+    /** 后台定时孤儿扫描是否执行；关闭不影响请求级回滚。 */
+    public boolean shouldAutoCleanOrphanAttachments() {
+        return Boolean.TRUE.equals(autoCleanOrphanAttachments.get());
     }
 
     /**

@@ -164,7 +164,7 @@ class ShareSettingsServiceTest {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
                 sharePrefix, attachmentPolicyName, deleteShareAttachments,
-                trustedProxyCidrs, protectImportedAttachments)));
+                trustedProxyCidrs, protectImportedAttachments, null)));
     }
 
     @Test
@@ -350,7 +350,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null, null, null)));
+                "share", null, null, null, null, null)));
 
         service.refresh().block();
 
@@ -364,11 +364,39 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, false, null, null)));
+                "share", null, false, null, null, null)));
 
         service.refresh().block();
 
         assertFalse(service.shouldDeleteShareAttachments());
+    }
+
+    @Test
+    void autoCleanOrphanAttachmentsDefaultsToTrueWhenUnset() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, null)));
+
+        service.refresh().block();
+
+        assertTrue(service.shouldAutoCleanOrphanAttachments());
+    }
+
+    @Test
+    void autoCleanOrphanAttachmentsCanBeDisabled() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, false)));
+
+        service.refresh().block();
+
+        assertFalse(service.shouldAutoCleanOrphanAttachments());
     }
 
     @Test
