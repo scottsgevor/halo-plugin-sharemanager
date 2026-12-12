@@ -32,10 +32,17 @@ export async function loginApi(playwright: Playwright): Promise<APIRequestContex
     .toString('base64')
   const login = await api.post('/login', {
     form: { username: 'admin', password, _csrf: csrf },
+    maxRedirects: 0,
   })
-  expect(login.ok(), `登录失败: HTTP ${login.status()}`).toBeTruthy()
+  console.log('[e2e] login status=%d location=%s',
+    login.status(), login.headers()['location'] ?? '(none)')
   // 禁止跟随重定向：未认证时 /config 会 302 到登录页（跟随会得到 200 HTML，掩盖登录失败）
   const check = await api.get(`${CONSOLE_API}/config`, { maxRedirects: 0 })
+  if (check.status() !== 200) {
+    const state = await api.storageState()
+    console.log('[e2e] config status=%d cookies=%j',
+      check.status(), state.cookies.map((cookie) => `${cookie.name}@${cookie.domain}`))
+  }
   expect(check.status(), `登录后访问插件配置失败: HTTP ${check.status()}`).toBe(200)
   return api
 }
