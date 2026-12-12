@@ -251,14 +251,15 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                                RangePlan plan, boolean countDownload,
                                                boolean head) {
         return Mono.fromCallable(() -> {
+                // fromCallable 返回 null 会变成空 Mono，用 -1 表示文件不存在
                 if (!Files.isRegularFile(target.path())) {
-                    return null;
+                    return -1L;
                 }
                 return Files.size(target.path());
             })
             .subscribeOn(Schedulers.boundedElastic())
             .flatMap(size -> {
-                if (size == null) {
+                if (size < 0) {
                     return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "文件已丢失"));
                 }
