@@ -198,43 +198,79 @@ public class SharePublicEndpoint implements CustomEndpoint {
             .findFirst()
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件不存在"));
-        var countDownload = shouldCountDownload(request);
         var head = HttpMethod.HEAD.equals(request.method());
+        var plan = parseRange(request);
+        var countDownload = shouldCountDownload(plan, head);
         return attachmentDownloadService.resolve(item)
             .flatMap(target -> switch (target) {
                 case DownloadTarget.LocalFile local ->
-                    downloadLocal(shareName, item, local, countDownload, head);
+                    downloadLocal(shareName, item, local, plan, countDownload, head);
                 case DownloadTarget.RemoteUri remote ->
                     downloadRemote(shareName, item, remote, countDownload);
             });
     }
 
-    /** HEAD 探测与续传/后缀 Range 不计入下载次数。 */
-    private static boolean shouldCountDownload(ServerRequest request) {
-        if (HttpMethod.HEAD.equals(request.method())) {
-            return false;
-        }
+    /** 解析后的 Range 请求：present 表示存在 Range 头，malformed 表示语法非法。 */
+    private record RangePlan(List<HttpRange> ranges, boolean present, boolean malformed) {
+        static final RangePlan ABSENT = new RangePlan(List.of(), false, false);
+    }
+
+    private static RangePlan parseRange(ServerRequest request) {
         var rangeHeader = request.headers().firstHeader(HttpHeaders.RANGE);
         if (!StringUtils.hasText(rangeHeader)) {
-            return true;
+            return RangePlan.ABSENT;
         }
         try {
-            return HttpRange.parseRanges(rangeHeader).stream()
-                .anyMatch(range -> range.getRangeStart(Long.MAX_VALUE) == 0);
+            return new RangePlan(HttpRange.parseRanges(rangeHeader), true, false);
         } catch (IllegalArgumentException e) {
+            return new RangePlan(List.of(), true, true);
+        }
+    }
+
+    /** HEAD 探测与续传/后缀 Range 不计入下载次数；非法 Range 视为探测，不计。 */
+    private static boolean shouldCountDownload(RangePlan plan, boolean head) {
+        if (head) {
             return false;
         }
+        if (!plan.present()) {
+            return true;
+        }
+        if (plan.malformed()) {
+            return false;
+        }
+        return plan.ranges().stream()
+            .anyMatch(range -> range.getRangeStart(Long.MAX_VALUE) == 0);
+    }
+
+    private static boolean isSatisfiable(HttpRange range, long size) {
+        return size > 0 && range.getRangeStart(size) < size;
     }
 
     private Mono<ServerResponse> downloadLocal(String shareName, ShareLink.Item item,
                                                DownloadTarget.LocalFile target,
-                                               boolean countDownload, boolean head) {
-        return Mono.fromCallable(() -> Files.isRegularFile(target.path()))
+                                               RangePlan plan, boolean countDownload,
+                                               boolean head) {
+        return Mono.fromCallable(() -> {
+                // fromCallable 返回 null 会变成空 Mono，用 -1 表示文件不存在
+                if (!Files.isRegularFile(target.path())) {
+                    return -1L;
+                }
+                return Files.size(target.path());
+            })
             .subscribeOn(Schedulers.boundedElastic())
-            .flatMap(exists -> {
-                if (!exists) {
+            .flatMap(size -> {
+                if (size < 0) {
                     return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "文件已丢失"));
+                }
+                if (!head && plan.present() && (plan.malformed()
+                    || plan.ranges().stream().noneMatch(range -> isSatisfiable(range, size)))) {
+                    // 无任何可满足区段：显式返回 416 并给出资源大小（RFC 9110 建议项）
+                    return ServerResponse.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                        .header(HttpHeaders.CONTENT_RANGE, "bytes */" + size)
+                        .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                        .header("X-Content-Type-Options", "nosniff")
+                        .build();
                 }
                 if (countDownload) {
                     shareStatsService.recordDownload(shareName);
@@ -248,9 +284,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     .header("X-Content-Type-Options", "nosniff");
                 if (head) {
                     // 仅返回响应头，不打开文件体；Content-Length 供探测方判断大小
-                    return Mono.fromCallable(() -> Files.size(target.path()))
-                        .subscribeOn(Schedulers.boundedElastic())
-                        .flatMap(size -> builder.contentLength(size).build());
+                    return builder.contentLength(size).build();
                 }
                 return builder.bodyValue(new FileSystemResource(target.path()));
             });
