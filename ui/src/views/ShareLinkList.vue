@@ -237,8 +237,8 @@ async function toggleEnabled(item: ShareLinkVo) {
 function confirmDelete(item: ShareLinkVo) {
   const willDeleteFiles = deleteAttachments.value
   const retainedText = item.itemCount > 0
-    ? `已上传的 ${item.itemCount} 个附件会保留在附件库中（变为未分组）。`
-    : '分享中没有上传的附件。'
+    ? `分享中的 ${item.itemCount} 个条目会移除；已上传的附件会保留在附件库中（变为未分组），导入的引用不受影响。`
+    : '分享中没有文件。'
   Dialog.warning({
     title: '删除分享',
     description: willDeleteFiles
