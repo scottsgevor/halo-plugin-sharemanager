@@ -228,6 +228,26 @@ RANGE_CODE=$(curl -sS -D "$TMP_DIR/range.headers" -o /dev/null -w '%{http_code}'
 [ "$RANGE_CODE" = 206 ] || fail "Range 下载期望 206，实际 $RANGE_CODE"
 grep -qi '^content-range:' "$TMP_DIR/range.headers" || fail "Range 响应缺少 Content-Range"
 
+echo '== HEAD 受控下载：200 且不计入统计 =='
+STATS_URL="$CONSOLE_API/sharelinks/$SHARE/stats"
+STATS_BEFORE=0
+# recordDownload 为异步落库：先等前序 GET + Range 的计数稳定为 2
+for _ in $(seq 1 20); do
+  STATS_BEFORE=$(curl -sS -b "$COOKIE" "$STATS_URL" | json_get downloadCount || echo 0)
+  [ "$STATS_BEFORE" = 2 ] && break
+  sleep 0.25
+done
+[ "$STATS_BEFORE" = 2 ] || fail "GET/Range 下载统计未稳定落库，downloadCount=$STATS_BEFORE"
+HEAD_CODE=$(curl -sS -I -o /dev/null -w '%{http_code}' "$DOWNLOAD_URL")
+[ "$HEAD_CODE" = 200 ] || fail "HEAD 单文件下载期望 200，实际 $HEAD_CODE"
+sleep 1
+STATS_AFTER=$(curl -sS -b "$COOKIE" "$STATS_URL" | json_get downloadCount || echo 0)
+[ "$STATS_BEFORE" = "$STATS_AFTER" ] \
+  || fail "HEAD 不应计入下载统计：$STATS_BEFORE → $STATS_AFTER"
+ZIP_HEAD_CODE=$(curl -sS -I -o /dev/null -w '%{http_code}' \
+  "$PUBLIC_API/sharelinks/$SLUG/download?token=$TOKEN")
+[ "$ZIP_HEAD_CODE" = 405 ] || fail "HEAD ZIP 下载期望 405，实际 $ZIP_HEAD_CODE"
+
 echo '== 缩略图 via-uri 最终仍被拦截 =='
 ENC=$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$PERMALINK")
 VIA_CODE=$(curl -sS -L --max-redirs 5 --path-as-is -o /dev/null -w '%{http_code}' \
