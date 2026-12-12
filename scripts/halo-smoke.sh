@@ -267,4 +267,35 @@ find "$UPLOAD_DIR" -name '*-del.png' -print -quit | grep -q . \
 expect_code 204 -b "$COOKIE" -X DELETE "$CONSOLE_API/sharelinks/$S2"
 assert_gone '*-del.png'
 
+echo '== 客户端中断上传：无游离附件 =='
+S3_JSON=$(curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"中断测试","description":null,"passwordEnabled":false,"expiresAt":null,"enabled":true}')
+S3=$(printf '%s' "$S3_JSON" | json_get name)
+dd if=/dev/zero of="$TMP_DIR/large.bin" bs=1M count=8 2>/dev/null
+# 回环传输极快：限速 + max-time 确保在第二个（大）文件传输途中掐断
+curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks/$S3/upload" \
+  -F "files=@$TMP_DIR/tiny.png;filename=abort-a.png" -F 'paths=abort-a.png' \
+  -F "files=@$TMP_DIR/large.bin;filename=abort-b.png" -F 'paths=abort-b.png' \
+  --limit-rate 200k --max-time 1 -o /dev/null || true
+LEFTOVER=1
+for _ in $(seq 1 20); do
+  ATT_LIST=$(curl -sS -b "$COOKIE" \
+    "$BASE/apis/storage.halo.run/v1alpha1/attachments?page=0&size=100&sort=metadata.creationTimestamp,desc" \
+    || true)
+  LEFTOVER=$(printf '%s' "$ATT_LIST" | python3 -c 'import json,sys
+name = sys.argv[1]
+items = json.load(sys.stdin).get("items", [])
+left = [i.get("metadata", {}).get("name") for i in items
+        if (i.get("metadata", {}).get("labels") or {}).get(
+            "sharemanager.foliagepeer.cn/share-attachment") == name]
+print(len(left))' "$S3" 2>/dev/null || echo 1)
+  [ "$LEFTOVER" = 0 ] && break
+  sleep 0.5
+done
+[ "$LEFTOVER" = 0 ] || fail "中断上传后仍有 $LEFTOVER 个游离附件"
+S3_DETAIL=$(curl -sS -b "$COOKIE" "$CONSOLE_API/sharelinks/$S3")
+S3_COUNT=$(printf '%s' "$S3_DETAIL" | json_get itemCount)
+[ "$S3_COUNT" = 0 ] || fail "中断上传后 itemCount 应为 0，实际 $S3_COUNT"
+
 echo 'SMOKE OK'

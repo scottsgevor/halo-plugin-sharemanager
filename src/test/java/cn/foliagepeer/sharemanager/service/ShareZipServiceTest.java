@@ -5,9 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -83,6 +85,25 @@ class ShareZipServiceTest {
         assertNotNull(items);
         assertEquals(1, items.size());
         assertEquals("中文 文件.txt", items.get(0).getPath());
+    }
+
+    @Test
+    void uploadZipCleansUpUploadedEntriesOnCancel() throws IOException {
+        var zip = zip(StandardCharsets.UTF_8, new String[] {"a.txt", "b.txt"});
+        var calls = new AtomicInteger();
+        when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
+            any())).thenAnswer(invocation -> calls.getAndIncrement() == 0
+                ? Mono.just(attachment("att-1")) : Mono.never());
+        when(uploadService.cleanup(anyList())).thenReturn(Mono.empty());
+
+        var service = service();
+        var disposable = service.uploadZip("share001", "标题", filePart(zip)).subscribe();
+
+        verify(uploadService, timeout(3000).times(2)).upload(anyString(), anyString(),
+            anyString(), any(Flux.class), any());
+        disposable.dispose();
+
+        verify(uploadService, timeout(1000)).cleanup(anyList());
     }
 
     @Test

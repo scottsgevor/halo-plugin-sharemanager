@@ -20,6 +20,7 @@ import cn.foliagepeer.sharemanager.model.ShareLink;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -348,12 +349,56 @@ class AttachmentUploadServiceTest {
     }
 
     @Test
-    void cleanupOrphanAttachmentsKeepsAttachmentsOfExistingShare() {
+    void cleanupOrphanAttachmentsKeepsReferencedAttachment() {
         var a1 = aged(orphanCandidate("att-a", "shareExists"), Duration.ofHours(25));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
         when(client.fetch(ShareLink.class, "shareExists"))
-            .thenReturn(Mono.just(new ShareLink()));
+            .thenReturn(Mono.just(shareLinkWithItems("shareExists", "att-a")));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsDeletesUnreferencedWhenShareExists() {
+        var a1 = aged(orphanCandidate("att-a", "shareExists"), Duration.ofMinutes(20));
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareExists"))
+            .thenReturn(Mono.just(shareLinkWithItems("shareExists", "other-att")));
+        when(client.fetch(Attachment.class, "att-a")).thenReturn(Mono.just(a1));
+        when(client.delete(any(Attachment.class))).thenReturn(Mono.just(a1));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(1L, count);
+        verify(client).delete(a1);
+        verify(protectedAttachmentRegistry).unprotect("att-a", "shareExists");
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsKeepsUnreferencedWithinGrace() {
+        var a1 = aged(orphanCandidate("att-a", "shareExists"), Duration.ofMinutes(5));
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareExists"))
+            .thenReturn(Mono.just(shareLinkWithItems("shareExists", "other-att")));
+
+        var count = service.cleanupOrphanAttachments().block();
+
+        assertEquals(0L, count);
+        verify(client, never()).delete(any(Attachment.class));
+    }
+
+    @Test
+    void cleanupOrphanAttachmentsKeepsMissingShareWithinLongGrace() {
+        var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(2));
+        when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
 
         var count = service.cleanupOrphanAttachments().block();
 
@@ -455,11 +500,12 @@ class AttachmentUploadServiceTest {
         var a1 = aged(orphanCandidate("att-a", "shareGone"), Duration.ofHours(1));
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
 
         var count = service.cleanupOrphanAttachments().block();
 
         assertEquals(0L, count);
-        verify(client, never()).fetch(eq(ShareLink.class), anyString());
+        // 新逻辑先读取分享判断引用关系，再按宽限期决定是否删除
         verify(client, never()).delete(any(Attachment.class));
     }
 
@@ -468,6 +514,7 @@ class AttachmentUploadServiceTest {
         var a1 = orphanCandidate("att-a", "shareGone");
         when(client.listAll(eq(Attachment.class), any(ListOptions.class), any(Sort.class)))
             .thenReturn(Flux.just(a1));
+        when(client.fetch(ShareLink.class, "shareGone")).thenReturn(Mono.empty());
 
         var count = service.cleanupOrphanAttachments().block();
 
@@ -601,6 +648,21 @@ class AttachmentUploadServiceTest {
         attachment.getMetadata().setLabels(new HashMap<>(Map.of(
             ShareManagerConstants.LABEL_SHARE_ATTACHMENT, shareName)));
         return attachment;
+    }
+
+    private static ShareLink shareLinkWithItems(String name, String... attachmentNames) {
+        var link = new ShareLink();
+        var metadata = new Metadata();
+        metadata.setName(name);
+        link.setMetadata(metadata);
+        var items = new ArrayList<ShareLink.Item>();
+        for (var attachmentName : attachmentNames) {
+            var item = new ShareLink.Item();
+            item.setAttachmentName(attachmentName);
+            items.add(item);
+        }
+        link.getSpec().setItems(items);
+        return link;
     }
 
     private static Group group(String name) {

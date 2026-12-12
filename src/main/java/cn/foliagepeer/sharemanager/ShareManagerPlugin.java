@@ -94,8 +94,13 @@ public class ShareManagerPlugin extends BasePlugin {
         shareZipService.startCleanup();
         // 孤儿附件扫描：启动 1 小时后首次执行，此后每 24 小时一次
         orphanCleanupTask = Schedulers.boundedElastic().schedulePeriodically(
-            () -> attachmentUploadService.cleanupOrphanAttachments()
-                .subscribe(count -> { }, e -> log.warn("清理孤儿附件失败", e)),
+            () -> {
+                if (!shareSettingsService.shouldAutoCleanOrphanAttachments()) {
+                    return;
+                }
+                attachmentUploadService.cleanupOrphanAttachments()
+                    .subscribe(count -> { }, e -> log.warn("清理孤儿附件失败", e));
+            },
             1, 24, TimeUnit.HOURS);
         // 延迟执行，避免插件刚启动时索引未就绪导致 listAll 空跑
         Schedulers.parallel().schedule(() -> shareLinkService.migrateLegacyFingerprints()
