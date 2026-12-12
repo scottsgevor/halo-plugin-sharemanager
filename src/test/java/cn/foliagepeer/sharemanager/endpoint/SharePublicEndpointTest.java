@@ -301,7 +301,9 @@ class SharePublicEndpointTest {
         var file = Files.createTempFile(dir, "share-", ".txt");
         Files.writeString(file, "hello");
         var item = item("i1");
-        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
         when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
             new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
 
@@ -334,7 +336,9 @@ class SharePublicEndpointTest {
     @Test
     void headOnMissingFileReturns404() {
         var item = item("i1");
-        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
         when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
             new DownloadTarget.LocalFile(Path.of("/nonexistent/share-x"), "x.txt",
                 MediaType.TEXT_PLAIN)));
@@ -349,7 +353,9 @@ class SharePublicEndpointTest {
         var file = Files.createTempFile(dir, "share-", ".txt");
         Files.writeString(file, "hello");
         var item = item("i1");
-        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
         when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
             new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
 
