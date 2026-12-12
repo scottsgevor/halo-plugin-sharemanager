@@ -4,6 +4,7 @@ import { Dialog, Toast, VButton, VSpace } from '@halo-dev/components'
 import type { AttachmentLike } from '@halo-dev/ui-shared'
 import { importAttachments, removeItem, uploadFiles, uploadZip } from '@/api'
 import type { ShareItem } from '@/types'
+import { planBatches } from '@/upload-batches'
 import { formatBytes } from '@/utils'
 
 const props = defineProps<{
@@ -20,6 +21,13 @@ const uploading = ref(false)
 const progress = ref(0)
 const progressLabel = ref('')
 const attachmentVisible = ref(false)
+const totalFiles = ref(0)
+const doneFiles = ref(0)
+const abortController = ref<AbortController | null>(null)
+
+function cancelUpload() {
+  abortController.value?.abort()
+}
 
 const fileInput = ref<HTMLInputElement>()
 const folderInput = ref<HTMLInputElement>()
@@ -59,21 +67,61 @@ async function onFolderSelected(event: Event) {
 }
 
 async function doUpload(files: File[], paths: string[]) {
+  const batches = planBatches(files, paths)
   uploading.value = true
+  totalFiles.value = files.length
+  doneFiles.value = 0
   progress.value = 0
-  progressLabel.value = `正在上传 ${files.length} 个文件…`
+  const controller = new AbortController()
+  abortController.value = controller
   try {
-    await uploadFiles(props.shareName, files, paths, (percent) => {
-      progress.value = percent
-    })
-    Toast.success(`已上传 ${files.length} 个文件`)
-    emit('refresh')
+    for (const batch of batches) {
+      if (controller.signal.aborted) {
+        break
+      }
+      progressLabel.value = `正在上传 ${doneFiles.value}/${totalFiles.value} 个文件…`
+      await uploadFiles(
+        props.shareName,
+        batch.files,
+        batch.paths,
+        (pct) => {
+          // 批内按字节占比平滑折算总进度，避免大文件或首批未完成时停在 0%
+          progress.value = Math.round(
+            ((doneFiles.value + batch.files.length * (pct / 100)) / totalFiles.value) * 100,
+          )
+        },
+        controller.signal,
+      )
+      doneFiles.value += batch.files.length
+      progress.value = Math.round((doneFiles.value / totalFiles.value) * 100)
+    }
+    if (controller.signal.aborted) {
+      Toast.warning(
+        `已取消：成功上传 ${doneFiles.value} 个，剩余 ${totalFiles.value - doneFiles.value} 个未上传`,
+      )
+    } else {
+      Toast.success(`已上传 ${files.length} 个文件`)
+    }
   } catch (e: any) {
-    Toast.error(e?.response?.data?.detail || e?.message || '上传失败')
+    if (controller.signal.aborted) {
+      Toast.warning(
+        `已取消：成功上传 ${doneFiles.value} 个，剩余 ${totalFiles.value - doneFiles.value} 个未上传`,
+      )
+    } else {
+      const reason = e?.response?.data?.detail || e?.message || '未知错误'
+      Toast.error(
+        `上传中断：已成功 ${doneFiles.value} 个，剩余 ${totalFiles.value - doneFiles.value} 个未上传。失败原因：${reason}`,
+      )
+    }
   } finally {
     uploading.value = false
+    abortController.value = null
+    totalFiles.value = 0
+    doneFiles.value = 0
     progress.value = 0
     progressLabel.value = ''
+    // 队列结束或中止后统一刷新一次，父组件会重取完整 detail
+    emit('refresh')
   }
 }
 
@@ -218,9 +266,15 @@ function confirmRemove(item: ShareItem) {
           :style="{ width: progress + '%' }"
         ></div>
       </div>
-      <span class="shrink-0">
-        {{ progressLabel }}<template v-if="progress > 0"> {{ progress }}%</template>
-      </span>
+      <span class="shrink-0">{{ progressLabel }}</span>
+      <button
+        v-if="abortController"
+        type="button"
+        class="shrink-0 text-xs text-red-600 hover:text-red-700"
+        @click="cancelUpload"
+      >
+        取消
+      </button>
     </div>
 
     <div
