@@ -3,6 +3,7 @@ package cn.foliagepeer.sharemanager.service;
 import cn.foliagepeer.sharemanager.ShareManagerConstants;
 import cn.foliagepeer.sharemanager.util.ClientIpResolver;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -77,6 +78,9 @@ public class ShareSettingsService {
 
     /** 已应用的 ConfigMap 版本；防止并发保存与 watcher 乱序导致旧值覆盖新值。 */
     private final AtomicLong appliedVersion = new AtomicLong(Long.MIN_VALUE);
+
+    /** 已应用 ConfigMap 的创建时间；创建时间变新说明对象被删除重建，需重置版本门控。 */
+    private Instant appliedCreation;
 
     public ShareSettingsService(ReactiveSettingFetcher settingFetcher,
         ReactiveExtensionClient client) {
@@ -174,10 +178,18 @@ public class ShareSettingsService {
             log.debug("applyConfigMap 收到 null，保持当前设置");
             return;
         }
-        var version = configMap.getMetadata() == null ? null
-            : configMap.getMetadata().getVersion();
+        var metadata = configMap.getMetadata();
+        var version = metadata == null ? null : metadata.getVersion();
+        var createdAt = metadata == null ? null : metadata.getCreationTimestamp();
+        if (createdAt != null
+            && (appliedCreation == null || createdAt.isAfter(appliedCreation))) {
+            // ConfigMap 被删除重建：版本号从头开始，重置门控后再按新版本应用
+            appliedVersion.set(Long.MIN_VALUE);
+            appliedCreation = createdAt;
+        }
         if (version != null && version < appliedVersion.get()) {
-            log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）", version, appliedVersion.get());
+            log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）",
+                version, appliedVersion.get());
             return;
         }
         BasicSettings settings = null;
@@ -195,6 +207,11 @@ public class ShareSettingsService {
             appliedVersion.accumulateAndGet(version, Math::max);
         }
         applySettings(settings);
+    }
+
+    /** ConfigMap 被删除/重建后重置版本门控，使重建的低版本配置仍可生效。 */
+    public synchronized void resetAppliedVersion() {
+        appliedVersion.set(Long.MIN_VALUE);
     }
 
     public PrefixState current() {

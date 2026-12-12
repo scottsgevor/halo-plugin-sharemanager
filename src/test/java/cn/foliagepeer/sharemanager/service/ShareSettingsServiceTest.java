@@ -14,6 +14,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -417,6 +418,38 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapAfterResetAppliesLowerVersion() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+
+        service.applyConfigMap(configMapWithVersion(19L, "{\"sharePrefix\":\"pub\"}"));
+        service.resetAppliedVersion();
+        service.applyConfigMap(configMapWithVersion(2L, "{\"sharePrefix\":\"latest\"}"));
+
+        assertEquals("latest", service.currentPrefix());
+    }
+
+    @Test
+    void applyConfigMapResetsGateWhenConfigMapRecreated() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        var created = Instant.parse("2026-12-12T00:00:00Z");
+        var recreated = created.plusSeconds(60);
+
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            19L, "{\"sharePrefix\":\"pub\"}", created));
+        // 删除重建：新对象创建时间更新、版本从低值开始，应重置门控并生效
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            2L, "{\"sharePrefix\":\"latest\"}", recreated));
+        assertEquals("latest", service.currentPrefix());
+
+        // 旧对象的延迟事件（创建时间更早、版本更低）仍被丢弃
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            1L, "{\"sharePrefix\":\"stale\"}", created));
+        assertEquals("latest", service.currentPrefix());
+    }
+
+    @Test
     void applyConfigMapWithNullVersionAlwaysApplies() {
         var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
             mock(ReactiveExtensionClient.class));
@@ -498,6 +531,13 @@ class ShareSettingsServiceTest {
         service.refresh().block();
 
         assertTrue(service.trustedProxies().isEmpty());
+    }
+
+    private static ConfigMap configMapWithVersionAndCreation(Long version, String basic,
+                                                           Instant creation) {
+        var configMap = configMapWithVersion(version, basic);
+        configMap.getMetadata().setCreationTimestamp(creation);
+        return configMap;
     }
 
     private static ConfigMap configMapWithVersion(Long version, String basic) {
