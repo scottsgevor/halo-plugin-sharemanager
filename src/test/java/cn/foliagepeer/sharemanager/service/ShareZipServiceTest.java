@@ -108,7 +108,10 @@ class ShareZipServiceTest {
             anyString(), any(Flux.class), any());
         disposable.dispose();
 
-        verify(uploadService, timeout(1000)).cleanup(anyList());
+        // 覆盖：取消后立即清理与 500ms 延迟清理各执行一次。
+        // 未覆盖：延迟清理捕获到立即快照之后新增的附件——需要注入 Scheduler
+        // 用虚拟时间控制，本次不为测试改生产代码。
+        verify(uploadService, timeout(3000).times(2)).cleanup(anyList());
     }
 
     @Test
@@ -159,14 +162,17 @@ class ShareZipServiceTest {
     }
 
     @Test
-    void cleanupKeepsRecentEntryTempsAndDeletesStale() throws IOException {
+    void cleanupKeepsRecentTempsAndDeletesStale() throws IOException {
         Files.createDirectories(tempDir);
+        var recentZip = Files.createFile(tempDir.resolve("zip-recent.zip"));
         var staleZip = Files.createFile(tempDir.resolve("zip-stale.zip"));
         var recentEntry = Files.createFile(tempDir.resolve("entry-recent.tmp"));
         var staleEntry = Files.createFile(tempDir.resolve("entry-stale.tmp"));
         var now = Instant.now();
-        Files.setLastModifiedTime(staleZip,
+        Files.setLastModifiedTime(recentZip,
             FileTime.from(now.minus(Duration.ofHours(2))));
+        Files.setLastModifiedTime(staleZip,
+            FileTime.from(now.minus(Duration.ofHours(25))));
         Files.setLastModifiedTime(recentEntry,
             FileTime.from(now.minus(Duration.ofHours(2))));
         Files.setLastModifiedTime(staleEntry,
@@ -174,6 +180,7 @@ class ShareZipServiceTest {
 
         service().cleanupStaleTempFiles().block();
 
+        assertTrue(Files.exists(recentZip));
         assertFalse(Files.exists(staleZip));
         assertTrue(Files.exists(recentEntry));
         assertFalse(Files.exists(staleEntry));

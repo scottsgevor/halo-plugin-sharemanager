@@ -118,15 +118,13 @@ public class ShareZipService {
                 if (Files.notExists(tempDir)) {
                     return;
                 }
-                var now = Instant.now();
-                var zipThreshold = now.minus(Duration.ofHours(1));
-                // entry 临时文件可能对应仍在进行的长时解压，保留更久
-                var entryThreshold = now.minus(Duration.ofHours(24));
+                // zip-* 与 entry-* 在上传/解压期间都在被写入，长时任务（客户端暂停、
+                // 后台化、大文件慢速网络）可能跨越数小时；统一 24h，避免清理掉仍在
+                // 写入的文件（Linux 下 unlink 后 openZip 按路径打开会 ENOENT，导致 500）。
+                var threshold = Instant.now().minus(Duration.ofHours(24));
                 try (var stream = Files.list(tempDir)) {
                     stream.filter(path -> {
                             try {
-                                var threshold = path.getFileName().toString()
-                                    .startsWith("entry-") ? entryThreshold : zipThreshold;
                                 return Files.getLastModifiedTime(path).toInstant()
                                     .isBefore(threshold);
                             } catch (IOException e) {
