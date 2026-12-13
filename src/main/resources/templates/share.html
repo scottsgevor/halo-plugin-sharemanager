@@ -541,7 +541,8 @@
       try {
         parsed = JSON.parse(text);
       } catch (e) {
-        return null;
+        // 非 JSON 响应体（反向代理返回的 HTML 错误页等）：给通用提示，避免静默失败
+        return { message: '下载失败，请重试', status: 0 };
       }
       var message = parsed.message || parsed.detail || '';
       var status = Number(parsed.status || 0);
@@ -561,6 +562,9 @@
 
   function downloadZip() {
     var url = buildUrl('/sharelinks/' + encodeURIComponent(slug) + '/download', token);
+    // 再次点击：移除上一次的 iframe，有意中止仍在流式传输的旧下载，避免多个 ZIP
+    // 同时占用服务端打包槽位（上限 3）。服务端会为新请求重新打包并计一次下载，
+    // 语义自洽；如需保留上一次下载，应等其完成后再点击。
     if (zipIframe) {
       zipIframe.remove();
       zipIframe = null;

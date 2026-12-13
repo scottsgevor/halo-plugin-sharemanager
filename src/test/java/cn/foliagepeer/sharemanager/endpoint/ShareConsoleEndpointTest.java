@@ -348,7 +348,10 @@ class ShareConsoleEndpointTest {
         var disposable = endpoint.uploadItems(request).subscribe();
         disposable.dispose();
 
-        verify(attachmentUploadService, timeout(1000)).cleanup(argThat(list ->
+        // 覆盖：取消后立即清理与 500ms 延迟清理各执行一次。
+        // 未覆盖：延迟清理捕获到立即快照之后新增的附件——需要注入 Scheduler
+        // 用虚拟时间控制，本次不为测试改生产代码。
+        verify(attachmentUploadService, timeout(3000).times(2)).cleanup(argThat(list ->
             list.size() == 1 && "att-1".equals(list.get(0).getMetadata().getName())));
         verify(shareLinkService, never()).appendItems(anyString(), anyList());
         verify(uploadBatchGuard).begin("share01");
@@ -387,8 +390,9 @@ class ShareConsoleEndpointTest {
         var disposable = endpoint.uploadItems(request).subscribe();
         disposable.dispose();
 
-        // 取消发生在首个上传完成前：回滚收到空列表
-        verify(attachmentUploadService, timeout(1000)).cleanup(argThat(list -> list.isEmpty()));
+        // 取消发生在首个上传完成前：回滚收到空列表（立即 + 500ms 延迟各一次）
+        verify(attachmentUploadService, timeout(3000).times(2))
+            .cleanup(argThat(list -> list.isEmpty()));
     }
 
     @Test

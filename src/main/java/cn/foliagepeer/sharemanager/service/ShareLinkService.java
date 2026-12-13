@@ -40,6 +40,9 @@ public class ShareLinkService {
 
     private static final Pattern PASSWORD_PATTERN = Pattern.compile("^[a-zA-Z0-9]{4,8}$");
 
+    /** 描述长度上限；标题为 200，描述放宽到 1000。 */
+    private static final int MAX_DESCRIPTION_LENGTH = 1000;
+
     private final ReactiveExtensionClient client;
 
     private final ShareTokenService tokenService;
@@ -103,7 +106,7 @@ public class ShareLinkService {
                 link.setMetadata(metadata);
                 var spec = link.getSpec();
                 spec.setTitle(title);
-                spec.setDescription(request.description());
+                spec.setDescription(normalizeDescription(request.description()));
                 spec.setSlug(slug);
                 spec.setPasswordEnabled(passwordEnabled);
                 if (passwordEnabled) {
@@ -135,7 +138,7 @@ public class ShareLinkService {
                 }
                 spec.setTitle(title);
             }
-            spec.setDescription(request.description());
+            spec.setDescription(normalizeDescription(request.description()));
             spec.setExpiresAt(request.expiresAt());
             if (request.enabled() != null) {
                 spec.setEnabled(request.enabled());
@@ -531,6 +534,29 @@ public class ShareLinkService {
             return true;
         }
         return throwable.getClass().getSimpleName().contains("Conflict");
+    }
+
+    /** 描述可为空（表示清空）；超长或含控制字符（除 \n\r\t）时抛 400。 */
+    private static String normalizeDescription(String description) {
+        if (description == null) {
+            return null;
+        }
+        var trimmed = description.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.length() > MAX_DESCRIPTION_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "描述不能超过 " + MAX_DESCRIPTION_LENGTH + " 字符");
+        }
+        if (trimmed.chars().anyMatch(ShareLinkService::isRejectedControlChar)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "描述不能包含控制字符");
+        }
+        return trimmed;
+    }
+
+    private static boolean isRejectedControlChar(int c) {
+        return Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t';
     }
 
     private static String normalizeTitle(String title) {

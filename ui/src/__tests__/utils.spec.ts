@@ -159,4 +159,10 @@ describe('share page copy guards', () => {
     expect(html).toContain("document.createElement('iframe')")
     expect(html).not.toContain('preflightUrl')
   })
+
+  it('surfaces a generic error when the iframe body is not JSON', () => {
+    // 非 JSON 响应体（反向代理 HTML 错误页）必须提示，不能静默恢复按钮
+    expect(html).toContain('下载失败，请重试')
+    expect(html).toContain('status: 0')
+  })
 })

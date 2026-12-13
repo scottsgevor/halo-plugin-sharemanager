@@ -3,6 +3,7 @@ package cn.foliagepeer.sharemanager.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -359,6 +360,85 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void createAcceptsNullAndBlankDescription() {
+        stubCreate();
+        var withNull = service.create(createRequest(null)).block();
+        var withBlank = service.create(createRequest("   ")).block();
+
+        assertNotNull(withNull);
+        assertNull(withNull.getSpec().getDescription());
+        assertNotNull(withBlank);
+        assertNull(withBlank.getSpec().getDescription());
+    }
+
+    @Test
+    void createTrimsDescription() {
+        stubCreate();
+
+        var created = service.create(createRequest("  abc  ")).block();
+
+        assertNotNull(created);
+        assertEquals("abc", created.getSpec().getDescription());
+    }
+
+    @Test
+    void createAcceptsDescriptionAtLimit() {
+        stubCreate();
+        var description = "x".repeat(1000);
+
+        var created = service.create(createRequest(description)).block();
+
+        assertNotNull(created);
+        assertEquals(description, created.getSpec().getDescription());
+    }
+
+    @Test
+    void createRejectsOverlongDescription() {
+        stubCreate();
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.create(createRequest("x".repeat(1001))).block());
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        assertTrue(error.getReason().contains("描述不能超过 1000 字符"));
+    }
+
+    @Test
+    void createAcceptsNewlineAndTabInDescription() {
+        stubCreate();
+
+        var created = service.create(createRequest("line1\nline2\tend")).block();
+
+        assertNotNull(created);
+        assertEquals("line1\nline2\tend", created.getSpec().getDescription());
+    }
+
+    @Test
+    void createRejectsControlCharsInDescription() {
+        stubCreate();
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.create(createRequest("bad\u0000desc")).block());
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        assertTrue(error.getReason().contains("控制字符"));
+    }
+
+    @Test
+    void updateAttributesRejectsOverlongDescription() {
+        var link = sampleLink("share0001");
+        when(client.fetch(ShareLink.class, "share0001")).thenReturn(Mono.just(link));
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.updateAttributes("share0001",
+                new ShareLinkService.UpdateRequest("demo", "x".repeat(1001), null, null,
+                    null, null, null)).block());
+
+        assertEquals(HttpStatus.BAD_REQUEST, error.getStatusCode());
+        assertTrue(error.getReason().contains("描述不能超过 1000 字符"));
+    }
+
+    @Test
     void updateAttributesKeepsExistingPasswordWhenBlank() {
         var link = passwordLink("share0001", "Ab3k");
         var originalEnc = link.getSpec().getPasswordEnc();
@@ -407,6 +487,19 @@ class ShareLinkServiceTest {
         item.setSourceType(ShareLink.SourceType.UPLOADED);
         item.setAttachmentName(attachmentName);
         return item;
+    }
+
+    private ShareLinkService.CreateRequest createRequest(String description) {
+        return new ShareLinkService.CreateRequest("demo", description, false, null, null,
+            true, "descr001");
+    }
+
+    private void stubCreate() {
+        when(client.listAll(eq(ShareLink.class), any(ListOptions.class), any(Sort.class)))
+            .thenReturn(Flux.empty());
+        when(client.create(any(ShareLink.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(statsService.ensureStat(anyString())).thenReturn(Mono.empty());
     }
 
     private ShareLink sampleLink(String name) {
