@@ -308,10 +308,14 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         .doOnCancel(() -> {
                             if (appendStarted.get()) {
                                 // appendItems 已在落库，不介入，避免与正在写入的 spec 竞争
+                                log.info("上传已取消，但条目已在落库，不回滚: share={}", name);
                                 return;
                             }
                             // 取消与「刚完成打标签」存在竞态：立即清理后延迟再取一次快照清理
-                            attachmentUploadService.cleanup(new ArrayList<>(uploaded))
+                            var snapshot = new ArrayList<>(uploaded);
+                            log.info("上传已取消，执行回滚: share={} attachments={}",
+                                name, snapshot.size());
+                            attachmentUploadService.cleanup(snapshot)
                                 .subscribe(null, e -> log.warn(
                                     "客户端断开后回滚已上传附件失败: {}", name, e));
                             Schedulers.parallel().schedule(() ->

@@ -207,7 +207,10 @@ public class ShareZipService {
                 .then(Mono.error(e)))
             .doOnCancel(() -> {
                 // 取消与「刚完成上传」存在竞态：立即清理后延迟再取一次快照清理
-                uploadService.cleanup(new ArrayList<>(uploaded))
+                var snapshot = new ArrayList<>(uploaded);
+                log.info("ZIP 解压已取消，执行清理: share={} attachments={}",
+                    shareName, snapshot.size());
+                uploadService.cleanup(snapshot)
                     .subscribe(null, e -> log.warn(
                         "ZIP 解压中断后清理已上传附件失败: {}", shareName, e));
                 Schedulers.parallel().schedule(() ->
