@@ -75,7 +75,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/halo"
           java -jar halo.jar \
             --halo.work-dir="$RUNNER_TEMP/halo" \
-            --server.port=8090 > "$RUNNER_TEMP/halo.log" 2>&1 &
+            --server.port=8090 \
+            --logging.level.cn.foliagepeer.sharemanager=INFO > "$RUNNER_TEMP/halo.log" 2>&1 &
           for i in $(seq 1 90); do
             curl -fsS http://127.0.0.1:8090/actuator/health >/dev/null 2>&1 && exit 0
             sleep 2

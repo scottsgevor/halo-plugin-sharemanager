@@ -311,30 +311,46 @@ print(sum(1 for i in items
           if (i.get("metadata", {}).get("labels") or {}).get(
               "sharemanager.foliagepeer.cn/share-attachment") == name))' "$S3" 2>/dev/null || echo 0
 }
+HALO_LOG="$(dirname "$WORK_DIR")/halo.log"
+# 服务端可观测信号：doOnCancel 执行回滚时打 log.info。
+# 要求 attachments>=1：排除 body 传输阶段被切断（0 附件）造成的空跑。
+rollback_marker_count() {
+  [ -f "$HALO_LOG" ] || { echo 0; return 0; }
+  local n
+  n=$(grep -cE "上传已取消，执行回滚: share=$S3 attachments=[1-9][0-9]*" \
+    "$HALO_LOG" 2>/dev/null || true)
+  echo "${n:-0}"
+}
+wait_for_rollback_marker() { # $1=超时秒
+  local deadline=$((SECONDS + $1))
+  while (( SECONDS < deadline )); do
+    if [ "$(rollback_marker_count)" -gt 0 ]; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
+}
 run_interrupt_probe() { # $1=文件数 $2=max-time 秒
   make_abort_files "$1"
-  local args=() max_seen=0 seen
+  local args=()
   for i in $(seq 1 "$1"); do
     args+=(-F "files=@$TMP_DIR/abortprobe-$i.png;filename=abortprobe-$i.png;type=image/png" \
            -F "paths=abortprobe-$i.png")
   done
   curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks/$S3/upload" "${args[@]}" \
-    --max-time "$2" -o /dev/null &
-  local pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    seen=$(labeled_attachment_count)
-    [ "$seen" -gt "$max_seen" ] && max_seen=$seen
-    sleep 0.1
-  done
-  wait "$pid" || true
-  seen=$(labeled_attachment_count)
-  [ "$seen" -gt "$max_seen" ] && max_seen=$seen
-  echo "中断测试观测: files=$1 max-time=$2 max_seen=$max_seen"
-  [ "$max_seen" -gt 0 ]
+    --max-time "$2" -o /dev/null || true
+  if wait_for_rollback_marker 10; then
+    echo "中断测试观测: files=$1 max-time=$2 服务端已记录取消回滚（附件数>0）"
+    return 0
+  fi
+  echo "中断测试观测: files=$1 max-time=$2 未观测到服务端取消回滚信号" >&2
+  return 1
 }
 if ! run_interrupt_probe 12 0.7; then
-  echo "中断测试无效：未观察到服务端处理阶段，重试 20 文件 / max-time 1.0" >&2
-  run_interrupt_probe 20 1.0 || fail "中断测试无效：两次均未进入服务端处理阶段"
+  echo "中断测试无效：服务端未记录取消回滚，重试 20 文件 / max-time 1.0" >&2
+  run_interrupt_probe 20 1.0 \
+    || fail "中断测试无效：两次均未进入服务端处理阶段（halo.log 无执行回滚记录，附件数>0）"
 fi
 LEFTOVER=1
 for _ in $(seq 1 20); do
