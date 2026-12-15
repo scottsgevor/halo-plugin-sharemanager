@@ -1,12 +1,12 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import {
+  CONSOLE_API,
   PUBLIC_API,
   createShare,
   deleteShare,
   openApi,
   readPrefix,
   shareUrl,
-  updatePluginBasicConfig,
   uploadPng,
   type E2eShare,
 } from './utils'
@@ -16,6 +16,13 @@ test.describe('share page: zip download disabled', () => {
   let share: E2eShare
   let prefix: string
 
+  async function setZipEnabled(enabled: boolean): Promise<void> {
+    const resp = await api.put(`${CONSOLE_API}/config`, {
+      data: { zipDownloadEnabled: enabled },
+    })
+    expect(resp.status(), `更新 zipDownloadEnabled 失败: HTTP ${resp.status()}`).toBe(204)
+  }
+
   test.beforeAll(async ({ playwright }) => {
     api = await openApi(playwright)
     prefix = await readPrefix(api)
@@ -24,14 +31,14 @@ test.describe('share page: zip download disabled', () => {
   })
 
   test.afterAll(async () => {
-    await updatePluginBasicConfig(api, { zipDownloadEnabled: true }).catch(() => undefined)
+    await setZipEnabled(true).catch(() => undefined)
     await deleteShare(api, share?.name)
     await api?.dispose()
   })
 
   test('hides zip button and rejects direct zip download', async ({ page }) => {
     try {
-      await updatePluginBasicConfig(api, { zipDownloadEnabled: false })
+      await setZipEnabled(false)
       await expect
         .poll(
           async () => {
@@ -47,7 +54,7 @@ test.describe('share page: zip download disabled', () => {
       expect(resp.status()).toBe(403)
       expect((await resp.json()).message).toBe('打包下载已关闭')
     } finally {
-      await updatePluginBasicConfig(api, { zipDownloadEnabled: true })
+      await setZipEnabled(true)
       await expect
         .poll(
           async () => {

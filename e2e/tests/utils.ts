@@ -3,7 +3,6 @@ import { expect, type APIRequestContext, type Playwright } from '@playwright/tes
 export const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:8090'
 export const CONSOLE_API = '/apis/console.api.sharemanager.foliagepeer.cn/v1alpha1'
 export const PUBLIC_API = '/apis/api.sharemanager.foliagepeer.cn/v1alpha1'
-const HALO_CONSOLE_API = '/apis/api.console.halo.run/v1alpha1'
 const AUTH_FILE = '.auth/admin.json'
 
 /** CI 默认存储策略仅允许媒体类型，测试文件统一用 1x1 PNG。 */
@@ -86,18 +85,4 @@ export async function downloadCount(
 
 export function shareUrl(prefix: string, slug: string): string {
   return `/${prefix}/${encodeURIComponent(slug)}`
-}
-
-/** 合并更新插件设置 basic 分组（走 Halo 核心 json-config API），用于切换全局开关。 */
-export async function updatePluginBasicConfig(
-  api: APIRequestContext,
-  patch: Record<string, unknown>,
-): Promise<void> {
-  const url = `${HALO_CONSOLE_API}/plugins/sharemanager/json-config`
-  const current = await api.get(url)
-  expect(current.ok(), `读取插件配置失败: HTTP ${current.status()}`).toBeTruthy()
-  const config = await current.json()
-  config.basic = { ...(config.basic ?? {}), ...patch }
-  const put = await api.put(url, { data: config })
-  expect(put.status(), `更新插件配置失败: HTTP ${put.status()}`).toBe(204)
 }

@@ -70,6 +70,9 @@ public class ShareSettingsService {
     private final AtomicReference<List<ClientIpResolver.Cidr>> trustedProxies =
         new AtomicReference<>(List.of());
 
+    private final AtomicReference<String> trustedProxyCidrsRaw =
+        new AtomicReference<>("");
+
     private final AtomicReference<Boolean> protectImportedAttachments =
         new AtomicReference<>(false);
 
@@ -138,8 +141,9 @@ public class ShareSettingsService {
         deleteShareAttachments.set(settings == null
             || settings.deleteShareAttachments() == null
             || settings.deleteShareAttachments());
-        trustedProxies.set(parseTrustedProxies(
-            settings == null ? null : settings.trustedProxyCidrs()));
+        var trustedRaw = settings == null ? null : settings.trustedProxyCidrs();
+        trustedProxyCidrsRaw.set(trustedRaw == null ? "" : trustedRaw);
+        trustedProxies.set(parseTrustedProxies(trustedRaw));
         protectImportedAttachments.set(settings != null
             && Boolean.TRUE.equals(settings.protectImportedAttachments()));
         autoCleanOrphanAttachments.set(settings == null
@@ -242,6 +246,10 @@ public class ShareSettingsService {
 
     public List<ClientIpResolver.Cidr> trustedProxies() {
         return trustedProxies.get();
+    }
+
+    public String configuredTrustedProxyCidrs() {
+        return trustedProxyCidrsRaw.get();
     }
 
     public boolean shouldProtectImportedAttachments() {

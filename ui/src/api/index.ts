@@ -30,6 +30,11 @@ export interface SharePrefixConfig {
   attachmentPolicy: string
   availablePolicies: PolicyOption[]
   deleteShareAttachments: boolean
+  protectImportedAttachments?: boolean
+  autoCleanOrphanAttachments?: boolean
+  zipDownloadEnabled?: boolean
+  preferCustomDomain?: boolean
+  trustedProxyCidrs?: string
 }
 
 export async function getConfig(): Promise<SharePrefixConfig> {
@@ -38,8 +43,14 @@ export async function getConfig(): Promise<SharePrefixConfig> {
 }
 
 export interface ConfigUpdate {
+  sharePrefix?: string
   attachmentPolicyName?: string
   deleteShareAttachments?: boolean
+  trustedProxyCidrs?: string
+  protectImportedAttachments?: boolean
+  autoCleanOrphanAttachments?: boolean
+  zipDownloadEnabled?: boolean
+  preferCustomDomain?: boolean
 }
 
 export async function saveConfig(payload: ConfigUpdate): Promise<void> {
