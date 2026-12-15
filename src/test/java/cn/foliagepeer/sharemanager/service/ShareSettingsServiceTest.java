@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -498,6 +499,79 @@ class ShareSettingsServiceTest {
     }
 
     @Test
+    void applyConfigMapIgnoresOlderGenerationWithHigherVersion() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        var created = Instant.parse("2026-12-12T00:00:00Z");
+        var recreated = created.plusSeconds(60);
+
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            19L, "{\"sharePrefix\":\"old\"}", created));
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            1L, "{\"sharePrefix\":\"new\"}", recreated));
+        assertEquals("new", service.currentPrefix());
+
+        // 旧世代的延迟事件即使 version 更高也不能覆盖新世代
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            19L, "{\"sharePrefix\":\"stale\"}", created));
+        assertEquals("new", service.currentPrefix());
+
+        // 新世代后续更新不被旧世代的 version 卡住
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            2L, "{\"sharePrefix\":\"newer\"}", recreated));
+        assertEquals("newer", service.currentPrefix());
+    }
+
+    @Test
+    void applyConfigMapInvalidNewGenerationDoesNotAdvanceCursor() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        var created = Instant.parse("2026-12-12T00:00:00Z");
+        var recreated = created.plusSeconds(60);
+
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            19L, "{\"sharePrefix\":\"old\"}", created));
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            1L, "{broken", recreated));
+        assertEquals("old", service.currentPrefix());
+
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            2L, "{\"sharePrefix\":\"new\"}", recreated));
+        assertEquals("new", service.currentPrefix());
+
+        service.applyConfigMap(configMapWithVersionAndCreation(
+            99L, "{\"sharePrefix\":\"stale\"}", created));
+        assertEquals("new", service.currentPrefix());
+    }
+
+    @Test
+    void applyConfigMapMissingOrBlankBasicKeepsCurrentSettings() {
+        var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
+            mock(ReactiveExtensionClient.class));
+        service.applyConfigMap(configMapWithVersion(3L,
+            "{\"sharePrefix\":\"files\",\"attachmentPolicyName\":\"s3-policy\","
+                + "\"deleteShareAttachments\":false,\"trustedProxyCidrs\":\"10.0.0.0/8\","
+                + "\"protectImportedAttachments\":true,\"autoCleanOrphanAttachments\":false,"
+                + "\"zipDownloadEnabled\":false,\"preferCustomDomain\":true}"));
+
+        for (var data : List.of(
+            Map.<String, String>of(),
+            Map.of("basic", "   "),
+            Map.of("basic", "{}"))) {
+            service.applyConfigMap(configMapWithData(4L, data));
+            assertEquals("files", service.currentPrefix());
+            assertEquals("s3-policy", service.currentAttachmentPolicyName());
+            assertFalse(service.shouldDeleteShareAttachments());
+            assertEquals(1, service.trustedProxies().size());
+            assertTrue(service.shouldProtectImportedAttachments());
+            assertFalse(service.shouldAutoCleanOrphanAttachments());
+            assertFalse(service.isZipDownloadEnabled());
+            assertTrue(service.shouldPreferCustomDomain());
+            assertEquals("10.0.0.0/8", service.configuredTrustedProxyCidrs());
+        }
+    }
+
+    @Test
     void applyConfigMapWithNullVersionAlwaysApplies() {
         var service = new ShareSettingsService(mock(ReactiveSettingFetcher.class),
             mock(ReactiveExtensionClient.class));
@@ -596,12 +670,16 @@ class ShareSettingsServiceTest {
     }
 
     private static ConfigMap configMapWithVersion(Long version, String basic) {
+        return configMapWithData(version, Map.of("basic", basic));
+    }
+
+    private static ConfigMap configMapWithData(Long version, Map<String, String> data) {
         var configMap = new ConfigMap();
         var metadata = new Metadata();
         metadata.setName("sharemanager-config");
         metadata.setVersion(version);
         configMap.setMetadata(metadata);
-        configMap.setData(new HashMap<>(Map.of("basic", basic)));
+        configMap.setData(new HashMap<>(data));
         return configMap;
     }
 

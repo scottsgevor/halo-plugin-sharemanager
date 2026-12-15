@@ -330,6 +330,24 @@ class ShareLinkServiceTest {
     }
 
     @Test
+    void legacyPasswordShareWithoutFingerprintAcceptsIssuedToken() {
+        var link = sampleLink("legacy01");
+        link.getSpec().setPasswordEnabled(true);
+        link.getSpec().setPasswordEnc(tokenService.encryptPassword("Ab3k"));
+        // 旧版本记录没有 passwordFingerprint
+        var token = service.issueToken(link);
+        assertEquals("", tokenService.parseToken(token).orElseThrow().passwordFingerprint());
+
+        service.authorize(link, token);
+
+        // 指纹迁移后旧 token 应失效，保持改密/迁移后的失效语义
+        link.getSpec().setPasswordFingerprint(tokenService.fingerprint("Ab3k"));
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.authorize(link, token));
+        assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
+    }
+
+    @Test
     void authorizeRejectsTokenForOtherShare() {
         var token = service.issueToken(passwordLink("share0001", "Ab3k"));
         var other = passwordLink("share0002", "Ab3k");
