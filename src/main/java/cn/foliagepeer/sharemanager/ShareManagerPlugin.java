@@ -49,6 +49,8 @@ public class ShareManagerPlugin extends BasePlugin {
 
     private PluginConfigChangeWatcher configWatcher;
 
+    private Disposable configWatcherRegistration;
+
     private volatile boolean stopped;
 
     private Disposable orphanCleanupTask;
@@ -154,6 +156,11 @@ public class ShareManagerPlugin extends BasePlugin {
             orphanTask.dispose();
             orphanCleanupTask = null;
         }
+        var registration = configWatcherRegistration;
+        if (registration != null) {
+            registration.dispose();
+            configWatcherRegistration = null;
+        }
         var watcher = configWatcher;
         if (watcher != null) {
             watcher.dispose();
@@ -176,7 +183,7 @@ public class ShareManagerPlugin extends BasePlugin {
     }
 
     private void registerConfigWatcher() {
-        client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
+        configWatcherRegistration = client.fetch(Plugin.class, ShareManagerConstants.PLUGIN_NAME)
             .map(plugin -> plugin.getSpec() == null ? null
                 : plugin.getSpec().getConfigMapName())
             .filter(StringUtils::hasText)

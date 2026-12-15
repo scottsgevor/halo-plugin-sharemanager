@@ -156,7 +156,10 @@ public final class ClientIpResolver {
     }
 
     private static boolean isLoopback(String ip) {
-        return ip.isEmpty() || ip.startsWith("127.")
+        if (ip == null || ip.isEmpty()) {
+            return false;
+        }
+        return ip.startsWith("127.")
             || "0:0:0:0:0:0:0:1".equals(ip) || "::1".equals(ip);
     }
 

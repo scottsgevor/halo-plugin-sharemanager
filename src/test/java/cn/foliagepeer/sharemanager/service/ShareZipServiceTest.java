@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -127,8 +128,9 @@ class ShareZipServiceTest {
         var service = new ShareZipService(uploadService, tempDir, 10_000_000,
             10, 10_000, 100);
 
-        assertThrows(RuntimeException.class,
+        var error = assertThrows(ResponseStatusException.class,
             () -> service.uploadZip("share001", "标题", filePart(zip)).block());
+        assertEquals(400, error.getStatusCode().value());
         verify(uploadService).cleanup(any());
     }
 
@@ -138,10 +140,41 @@ class ShareZipServiceTest {
         var service = new ShareZipService(uploadService, tempDir, 10_000_000,
             1_000, 10_000, 1);
 
-        assertThrows(RuntimeException.class,
+        var error = assertThrows(ResponseStatusException.class,
             () -> service.uploadZip("share001", "标题", filePart(zip)).block());
+        assertEquals(400, error.getStatusCode().value());
         verify(uploadService, never()).upload(anyString(), any(), anyString(),
             any(Flux.class), any());
+    }
+
+    @Test
+    void uploadZipRejectsWhenTotalUncompressedExceedsLimit() throws IOException {
+        var out = new ByteArrayOutputStream();
+        try (var zipOut = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+            zipOut.putNextEntry(new ZipEntry("a.bin"));
+            zipOut.write(new byte[60]);
+            zipOut.closeEntry();
+            zipOut.putNextEntry(new ZipEntry("b.bin"));
+            zipOut.write(new byte[60]);
+            zipOut.closeEntry();
+        }
+        when(uploadService.upload(anyString(), anyString(), anyString(), any(Flux.class),
+            any())).thenAnswer(invocation -> {
+                Flux<DataBuffer> content = invocation.getArgument(3);
+                return content.then(Mono.just(attachment("att-a")));
+            });
+        when(uploadService.cleanup(anyList())).thenReturn(Mono.empty());
+
+        var service = new ShareZipService(uploadService, tempDir, 10_000_000,
+            1_000, 100, 100);
+
+        var error = assertThrows(ResponseStatusException.class,
+            () -> service.uploadZip("share001", "标题", filePart(out.toByteArray()))
+                .block());
+        assertEquals(400, error.getStatusCode().value());
+        verify(uploadService).upload(anyString(), anyString(), eq("a.bin"),
+            any(Flux.class), any());
+        verify(uploadService).cleanup(anyList());
     }
 
     private ShareZipService service() {

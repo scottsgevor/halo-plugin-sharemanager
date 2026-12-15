@@ -63,6 +63,16 @@ class ClientIpResolverTest {
     }
 
     @Test
+    void missingRemoteAddressIgnoresForwardedHeaders() {
+        var builder = MockServerHttpRequest.get("/share/demo")
+            .header("X-Forwarded-For", "203.0.113.9")
+            .header("X-Real-IP", "198.51.100.7");
+        var exchange = MockServerWebExchange.from(builder.build());
+
+        assertEquals("unknown", ClientIpResolver.resolve(exchange, List.of()));
+    }
+
+    @Test
     void ipv6BucketsBy64Prefix() {
         var a = ClientIpResolver.bucket("2001:db8:1:2:aaaa::1");
         var b = ClientIpResolver.bucket("2001:db8:1:2:bbbb::99");

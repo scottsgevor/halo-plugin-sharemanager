@@ -113,7 +113,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                                                 ServerRequest request) {
         ShareLinkService.assertAvailable(link);
         if (!link.getSpec().isPasswordEnabled()) {
-            return ServerResponse.ok().contentType(APPLICATION_JSON)
+            return noStore(ServerResponse.ok().contentType(APPLICATION_JSON))
                 .bodyValue(new VerifyResponse(""));
         }
         var ip = ClientIpResolver.bucket(ClientIpResolver.resolve(
@@ -133,7 +133,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                 .contentType(APPLICATION_JSON)
                 .bodyValue(Map.of("message", "提取码错误"));
         }
-        return ServerResponse.ok().contentType(APPLICATION_JSON)
+        return noStore(ServerResponse.ok().contentType(APPLICATION_JSON))
             .bodyValue(new VerifyResponse(shareLinkService.issueToken(link)));
     }
 
@@ -152,7 +152,7 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     .map(item -> new FileVo(item.getId(), item.getPath(), item.getSize(),
                         item.getMediaType()))
                     .toList();
-                return ServerResponse.ok().contentType(APPLICATION_JSON)
+                return noStore(ServerResponse.ok().contentType(APPLICATION_JSON))
                     .bodyValue(new FilesResponse(
                         link.getSpec().getTitle(),
                         link.getSpec().getDescription(),
@@ -181,8 +181,8 @@ public class SharePublicEndpoint implements CustomEndpoint {
                     return downloadSingle(request, shareName, link, items, itemId);
                 }
                 if (!shareSettingsService.isZipDownloadEnabled()) {
-                    return ServerResponse.status(HttpStatus.FORBIDDEN)
-                        .contentType(APPLICATION_JSON)
+                    return noStore(ServerResponse.status(HttpStatus.FORBIDDEN)
+                        .contentType(APPLICATION_JSON))
                         .bodyValue(Map.of("message", "打包下载已关闭"));
                 }
                 if (head) {
@@ -303,9 +303,8 @@ public class SharePublicEndpoint implements CustomEndpoint {
             shareStatsService.recordDownload(shareName);
             shareStatsService.recordFileDownload(shareName, item.getId());
         }
-        return ServerResponse.status(HttpStatus.FOUND)
+        return noStore(ServerResponse.status(HttpStatus.FOUND))
             .location(target.uri())
-            .header(HttpHeaders.CACHE_CONTROL, "no-store")
             .build();
     }
 
@@ -321,15 +320,20 @@ public class SharePublicEndpoint implements CustomEndpoint {
                 // 槽位在 zipFlux 创建时获取、流结束/取消时释放
                 var flux = shareZipStreamService.zipFlux(resolved);
                 shareStatsService.recordDownload(shareName);
-                return ServerResponse.ok()
+                return noStore(ServerResponse.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition(zipName))
-                    .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .contentType(MediaType.APPLICATION_OCTET_STREAM))
                     .body(flux, DataBuffer.class);
             })
             .onErrorResume(ShareZipStreamService.SlotUnavailableException.class, e ->
-                ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .contentType(APPLICATION_JSON)
+                noStore(ServerResponse.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .contentType(APPLICATION_JSON))
                     .bodyValue(Map.of("message", "打包任务繁忙，请稍后重试")));
+    }
+
+    private static ServerResponse.BodyBuilder noStore(ServerResponse.BodyBuilder builder) {
+        return builder.header(HttpHeaders.CACHE_CONTROL, "no-store")
+            .header("X-Content-Type-Options", "nosniff");
     }
 
     private static String contentDisposition(String fileName) {
