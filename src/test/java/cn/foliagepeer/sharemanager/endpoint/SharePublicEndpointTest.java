@@ -69,6 +69,7 @@ class SharePublicEndpointTest {
         shareZipStreamService = mock(ShareZipStreamService.class);
         rateLimiter = new RateLimiter();
         when(shareSettingsService.trustedProxies()).thenReturn(List.of());
+        when(shareSettingsService.isZipDownloadEnabled()).thenReturn(true);
         endpoint = new SharePublicEndpoint(
             shareLinkService,
             shareStatsService,
@@ -401,6 +402,42 @@ class SharePublicEndpointTest {
             .expectHeader().valueEquals(HttpHeaders.ALLOW, "GET");
 
         verifyNoInteractions(shareZipStreamService);
+    }
+
+    @Test
+    void zipDisabledReturns403WithoutPackaging() {
+        var item = item("i1");
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
+        when(shareSettingsService.isZipDownloadEnabled()).thenReturn(false);
+
+        client().get().uri("/sharelinks/demo/download")
+            .exchange()
+            .expectStatus().isEqualTo(HttpStatus.FORBIDDEN)
+            .expectBody().jsonPath("$.message").isEqualTo("打包下载已关闭");
+
+        verifyNoInteractions(shareZipStreamService);
+        verify(shareStatsService, never()).recordDownload(any());
+        verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
+    void zipDisabledDoesNotAffectSingleFileDownload(@TempDir Path dir) throws Exception {
+        var file = Files.createTempFile(dir, "share-", ".txt");
+        Files.writeString(file, "hello");
+        var item = item("i1");
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
+        when(shareSettingsService.isZipDownloadEnabled()).thenReturn(false);
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(file, "测试.txt", MediaType.TEXT_PLAIN)));
+
+        client().get().uri("/sharelinks/demo/download?itemId=i1")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody(String.class).isEqualTo("hello");
     }
 
     @Test

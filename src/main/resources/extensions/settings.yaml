@@ -29,6 +29,11 @@ spec:
           value: false
           help: "开启后，从附件库导入到分享的本地附件同样禁止直链访问（默认关闭，避免影响公开文章中的插图）。仅对 local 存储策略生效。"
         - $formkit: checkbox
+          name: zipDownloadEnabled
+          label: 允许打包下载全部（ZIP）
+          value: true
+          help: "关闭后隐藏分享页「打包下载全部」按钮并拒绝整包下载（403），单文件下载不受影响；整包下载由服务器打包，会消耗服务器带宽与 CPU。"
+        - $formkit: checkbox
           name: autoCleanOrphanAttachments
           label: 自动清理孤儿分享附件
           value: true

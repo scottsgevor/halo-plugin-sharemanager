@@ -165,7 +165,7 @@ class ShareSettingsServiceTest {
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
                 sharePrefix, attachmentPolicyName, deleteShareAttachments,
-                trustedProxyCidrs, protectImportedAttachments, null)));
+                trustedProxyCidrs, protectImportedAttachments, null, null, null)));
     }
 
     @Test
@@ -326,7 +326,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null, null, null, null)));
+                "share", null, null, null, null, null, null, null)));
 
         service.refresh().block();
 
@@ -340,7 +340,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, false, null, null, null)));
+                "share", null, false, null, null, null, null, null)));
 
         service.refresh().block();
 
@@ -354,7 +354,7 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null, null, null, null)));
+                "share", null, null, null, null, null, null, null)));
 
         service.refresh().block();
 
@@ -368,11 +368,59 @@ class ShareSettingsServiceTest {
             mock(ReactiveExtensionClient.class));
         when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
             .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
-                "share", null, null, null, null, false)));
+                "share", null, null, null, null, false, null, null)));
 
         service.refresh().block();
 
         assertFalse(service.shouldAutoCleanOrphanAttachments());
+    }
+
+    @Test
+    void zipDownloadEnabledDefaultsToTrueWhenUnset() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, null, null, null)));
+
+        service.refresh().block();
+
+        assertTrue(service.isZipDownloadEnabled());
+    }
+
+    @Test
+    void zipDownloadEnabledCanBeDisabled() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, null, false, null)));
+
+        service.refresh().block();
+
+        assertFalse(service.isZipDownloadEnabled());
+    }
+
+    @Test
+    void preferCustomDomainDefaultsToFalseAndReadsSetting() {
+        var fetcher = mock(ReactiveSettingFetcher.class);
+        var service = new ShareSettingsService(fetcher,
+            mock(ReactiveExtensionClient.class));
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, null, null, null)));
+
+        service.refresh().block();
+        assertFalse(service.shouldPreferCustomDomain());
+
+        when(fetcher.fetch("basic", ShareSettingsService.BasicSettings.class))
+            .thenReturn(Mono.just(new ShareSettingsService.BasicSettings(
+                "share", null, null, null, null, null, null, true)));
+
+        service.refresh().block();
+        assertTrue(service.shouldPreferCustomDomain());
     }
 
     @Test
@@ -467,7 +515,8 @@ class ShareSettingsServiceTest {
         service.applyConfigMap(configMapWithVersion(3L,
             "{\"sharePrefix\":\"files\",\"attachmentPolicyName\":\"s3-policy\","
                 + "\"deleteShareAttachments\":false,\"trustedProxyCidrs\":\"10.0.0.0/8\","
-                + "\"protectImportedAttachments\":true,\"autoCleanOrphanAttachments\":false}"));
+                + "\"protectImportedAttachments\":true,\"autoCleanOrphanAttachments\":false,"
+                + "\"zipDownloadEnabled\":false,\"preferCustomDomain\":true}"));
 
         service.applyConfigMap(configMapWithVersion(4L, "{not-valid-json"));
 
@@ -477,6 +526,8 @@ class ShareSettingsServiceTest {
         assertEquals(1, service.trustedProxies().size());
         assertTrue(service.shouldProtectImportedAttachments());
         assertFalse(service.shouldAutoCleanOrphanAttachments());
+        assertFalse(service.isZipDownloadEnabled());
+        assertTrue(service.shouldPreferCustomDomain());
     }
 
     @Test
