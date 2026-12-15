@@ -129,6 +129,13 @@ function close() {
   emit('update:visible', false)
 }
 
+async function onFilesChanged() {
+  if (internalName.value) {
+    await loadDetail(internalName.value)
+  }
+  emit('saved')
+}
+
 async function save() {
   if (!form.title.trim()) {
     Toast.error('请输入分享标题')
@@ -210,8 +217,14 @@ async function save() {
         type="text"
         name="slug"
         label="链接标识（Slug）"
-        placeholder="留空自动生成（8 位随机字符）"
-        help="留空自动生成，支持 2-64 位字母、数字、- 和 _"
+        :placeholder="
+          isEdit ? '留空保持当前链接标识' : '留空自动生成（8 位随机字符）'
+        "
+        :help="
+          isEdit
+            ? '留空保持当前链接标识；修改需 2-64 位字母、数字、- 和 _'
+            : '留空自动生成，支持 2-64 位字母、数字、- 和 _'
+        "
         validation="length:2,64|matches:/^[a-zA-Z0-9_-]+$/"
         validation-visibility="live"
       />
@@ -282,7 +295,7 @@ async function save() {
           :share-name="internalName"
           :items="items"
           :delete-attachments="deleteAttachments"
-          @refresh="loadDetail(internalName as string)"
+          @refresh="onFilesChanged"
         />
         <div v-else class="text-sm text-gray-400">
           保存创建后即可上传文件、文件夹、ZIP 或从附件库导入
