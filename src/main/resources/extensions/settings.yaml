@@ -37,4 +37,4 @@ spec:
           name: trustedProxyCidrs
           label: 可信代理网段
           placeholder: 172.17.0.0/16
-          help: "逗号分隔的 CIDR 网段（最多 16 条）。仅当直连对端属于这些网段时才信任其 X-Forwarded-For / X-Real-IP；回环地址始终可信。Docker 端口映射场景通常需填网桥网段（如 172.17.0.0/16，以 docker network inspect 为准），且须确认容器端口未直接暴露公网、前置代理会追加真实 IP 头。留空表示仅信任本机回环代理。"
+          help: "逗号分隔的 CIDR 网段（最多 16 条）；回环地址始终可信，其他直连对端需在此列出才会信任其转发头。配置示例见 README「反向代理说明」。"
