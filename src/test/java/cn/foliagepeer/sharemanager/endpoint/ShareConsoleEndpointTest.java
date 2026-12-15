@@ -130,6 +130,29 @@ class ShareConsoleEndpointTest {
     }
 
     @Test
+    void configBodyIncludesAllSettingsForManageRole() {
+        when(shareSettingsService.shouldDeleteShareAttachments()).thenReturn(true);
+        when(shareSettingsService.shouldProtectImportedAttachments()).thenReturn(true);
+        when(shareSettingsService.shouldAutoCleanOrphanAttachments()).thenReturn(false);
+        when(shareSettingsService.isZipDownloadEnabled()).thenReturn(false);
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        when(shareSettingsService.configuredTrustedProxyCidrs())
+            .thenReturn("172.17.0.0/16");
+        when(shareSettingsService.currentAttachmentPolicyName()).thenReturn("default-policy");
+        when(client.listAll(eq(Policy.class), any(), any())).thenReturn(Flux.empty());
+
+        var body = endpoint.configBody(true).block();
+
+        assertEquals(true, body.get("deleteShareAttachments"));
+        assertEquals("default-policy", body.get("attachmentPolicy"));
+        assertEquals(true, body.get("protectImportedAttachments"));
+        assertEquals(false, body.get("autoCleanOrphanAttachments"));
+        assertEquals(false, body.get("zipDownloadEnabled"));
+        assertEquals(true, body.get("preferCustomDomain"));
+        assertEquals("172.17.0.0/16", body.get("trustedProxyCidrs"));
+    }
+
+    @Test
     void updateConfigRejectsViewRole() {
         var request = mock(ServerRequest.class);
         var response = endpoint.updateConfig(request);
@@ -212,11 +235,57 @@ class ShareConsoleEndpointTest {
         verify(shareSettingsService, never()).updateBasicSettings(anyMap());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void updateConfigWritesAllSettingFields() {
+        when(client.fetch(Policy.class, "default-policy"))
+            .thenReturn(Mono.just(policy("default-policy")));
+        when(shareSettingsService.updateBasicSettings(anyMap())).thenReturn(Mono.empty());
+        var request = updateRequest(new ShareConsoleEndpoint.ConfigUpdateRequest(
+            " /public/share/ ", "default-policy", false, " 172.17.0.0/16 ",
+            true, false, false, true));
+        var response = endpoint.updateConfig(request);
+
+        evaluate(response, "ROLE_sharemanager-role-manage");
+
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(shareSettingsService).updateBasicSettings(captor.capture());
+        assertEquals(Map.of(
+            "sharePrefix", "public/share",
+            "attachmentPolicyName", "default-policy",
+            "deleteShareAttachments", false,
+            "trustedProxyCidrs", "172.17.0.0/16",
+            "protectImportedAttachments", true,
+            "autoCleanOrphanAttachments", false,
+            "zipDownloadEnabled", false,
+            "preferCustomDomain", true), captor.getValue());
+    }
+
+    @Test
+    void updateConfigRejectsInvalidSharePrefix() {
+        for (var invalid : List.of("", "   ", "console", "api/v2", "../x")) {
+            var request = updateRequest(new ShareConsoleEndpoint.ConfigUpdateRequest(
+                invalid, null, null, null, null, null, null, null));
+            var response = endpoint.updateConfig(request);
+
+            var error = assertThrows(ResponseStatusException.class,
+                () -> evaluate(response, "ROLE_sharemanager-role-manage"));
+
+            assertEquals(400, error.getStatusCode().value(), invalid);
+        }
+        verify(shareSettingsService, never()).updateBasicSettings(anyMap());
+        verify(client, never()).fetch(eq(Policy.class), anyString());
+    }
+
     private static ServerRequest updateRequest(String policyName, Boolean delete) {
+        return updateRequest(new ShareConsoleEndpoint.ConfigUpdateRequest(
+            null, policyName, delete, null, null, null, null, null));
+    }
+
+    private static ServerRequest updateRequest(ShareConsoleEndpoint.ConfigUpdateRequest body) {
         var request = mock(ServerRequest.class);
         when(request.bodyToMono(ShareConsoleEndpoint.ConfigUpdateRequest.class))
-            .thenReturn(Mono.just(new ShareConsoleEndpoint.ConfigUpdateRequest(
-                policyName, delete)));
+            .thenReturn(Mono.just(body));
         return request;
     }
 

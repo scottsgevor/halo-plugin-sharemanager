@@ -29,6 +29,7 @@ import {
 import { ucApiClient } from '@halo-dev/api-client'
 import { utils } from '@halo-dev/ui-shared'
 import ShareLinkFormModal from '@/components/ShareLinkFormModal.vue'
+import ShareSettingsModal from '@/components/ShareSettingsModal.vue'
 import ShareStatsModal from '@/components/ShareStatsModal.vue'
 import {
   deleteShareLink,
@@ -202,8 +203,7 @@ async function savePolicy() {
   }
 }
 
-async function onSettingClose() {
-  settingVisible.value = false
+async function onSettingsSaved() {
   try {
     applyConfig(await getConfig())
   } catch (e) {
@@ -282,7 +282,7 @@ load()
         <span class="whitespace-nowrap text-sm text-gray-500">
           当前访问前缀：/{{ sharePrefix }}/
         </span>
-        <VButton type="secondary" @click="openSettings">
+        <VButton v-if="canManage" type="secondary" @click="openSettings">
           <template #icon>
             <IconSettings />
           </template>
@@ -443,10 +443,9 @@ load()
     @saved="load"
   />
   <ShareStatsModal v-model:visible="statsVisible" :share="statsTarget" />
-  <PluginDetailModal
-    v-if="settingVisible"
-    name="sharemanager"
-    @close="onSettingClose"
+  <ShareSettingsModal
+    v-model:visible="settingVisible"
+    @saved="onSettingsSaved"
   />
   <VModal
     :visible="policyVisible"

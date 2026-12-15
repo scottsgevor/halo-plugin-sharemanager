@@ -9,7 +9,6 @@ declare module 'vue' {
     AttachmentSelectorModal: any
     SearchInput: any
     FormKit: any
-    PluginDetailModal: any
   }
 }
 

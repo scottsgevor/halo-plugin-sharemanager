@@ -528,6 +528,7 @@ class ShareSettingsServiceTest {
         assertFalse(service.shouldAutoCleanOrphanAttachments());
         assertFalse(service.isZipDownloadEnabled());
         assertTrue(service.shouldPreferCustomDomain());
+        assertEquals("10.0.0.0/8", service.configuredTrustedProxyCidrs());
     }
 
     @Test
@@ -570,6 +571,8 @@ class ShareSettingsServiceTest {
         service.refresh().block();
 
         assertEquals(2, service.trustedProxies().size());
+        assertEquals("172.17.0.0/16, bogus, 10.0.0.0/8",
+            service.configuredTrustedProxyCidrs());
     }
 
     @Test
@@ -582,6 +585,7 @@ class ShareSettingsServiceTest {
         service.refresh().block();
 
         assertTrue(service.trustedProxies().isEmpty());
+        assertEquals("", service.configuredTrustedProxyCidrs());
     }
 
     private static ConfigMap configMapWithVersionAndCreation(Long version, String basic,

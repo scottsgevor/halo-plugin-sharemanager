@@ -119,6 +119,13 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         }
         var policy = shareSettingsService.currentAttachmentPolicyName();
         body.put("attachmentPolicy", policy == null ? "" : policy);
+        body.put("protectImportedAttachments",
+            shareSettingsService.shouldProtectImportedAttachments());
+        body.put("autoCleanOrphanAttachments",
+            shareSettingsService.shouldAutoCleanOrphanAttachments());
+        body.put("zipDownloadEnabled", shareSettingsService.isZipDownloadEnabled());
+        body.put("preferCustomDomain", shareSettingsService.shouldPreferCustomDomain());
+        body.put("trustedProxyCidrs", shareSettingsService.configuredTrustedProxyCidrs());
         return client.listAll(Policy.class, new ListOptions(), Sort.unsorted())
             .map(item -> {
                 var displayName = item.getSpec() == null
@@ -135,8 +142,14 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             });
     }
 
-    public record ConfigUpdateRequest(String attachmentPolicyName,
-                                      Boolean deleteShareAttachments) {
+    public record ConfigUpdateRequest(String sharePrefix,
+                                      String attachmentPolicyName,
+                                      Boolean deleteShareAttachments,
+                                      String trustedProxyCidrs,
+                                      Boolean protectImportedAttachments,
+                                      Boolean autoCleanOrphanAttachments,
+                                      Boolean zipDownloadEnabled,
+                                      Boolean preferCustomDomain) {
     }
 
     /**
@@ -161,11 +174,34 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private Mono<Void> validateThenWrite(ConfigUpdateRequest body) {
         var fields = new LinkedHashMap<String, Object>();
+        if (body.sharePrefix() != null) {
+            var normalized = ShareSettingsService.normalize(body.sharePrefix());
+            if (normalized.isEmpty()) {
+                return Mono.error(new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "分享前缀无效：仅允许字母、数字、-、_ 和 /，且不能使用系统保留前缀"));
+            }
+            fields.put("sharePrefix", normalized.get());
+        }
         if (body.attachmentPolicyName() != null) {
             fields.put("attachmentPolicyName", body.attachmentPolicyName().trim());
         }
         if (body.deleteShareAttachments() != null) {
             fields.put("deleteShareAttachments", body.deleteShareAttachments());
+        }
+        if (body.trustedProxyCidrs() != null) {
+            fields.put("trustedProxyCidrs", body.trustedProxyCidrs().trim());
+        }
+        if (body.protectImportedAttachments() != null) {
+            fields.put("protectImportedAttachments", body.protectImportedAttachments());
+        }
+        if (body.autoCleanOrphanAttachments() != null) {
+            fields.put("autoCleanOrphanAttachments", body.autoCleanOrphanAttachments());
+        }
+        if (body.zipDownloadEnabled() != null) {
+            fields.put("zipDownloadEnabled", body.zipDownloadEnabled());
+        }
+        if (body.preferCustomDomain() != null) {
+            fields.put("preferCustomDomain", body.preferCustomDomain());
         }
         if (fields.isEmpty()) {
             return Mono.empty();
