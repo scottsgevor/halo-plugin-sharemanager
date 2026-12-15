@@ -2,11 +2,13 @@ package cn.foliagepeer.sharemanager.service;
 
 import cn.foliagepeer.sharemanager.model.ShareLink;
 import jakarta.annotation.PostConstruct;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -39,6 +41,8 @@ public class AttachmentDownloadService {
     private final ReactiveExtensionClient client;
 
     private final AttachmentService attachmentService;
+
+    private final ShareSettingsService shareSettingsService;
 
     private final PluginsRootGetter pluginsRootGetter;
 
@@ -134,11 +138,67 @@ public class AttachmentDownloadService {
     }
 
     private Mono<DownloadTarget> remoteTarget(Attachment attachment) {
+        if (!shareSettingsService.shouldPreferCustomDomain()) {
+            return sharedOrPermalink(attachment);
+        }
+        var shared = attachmentService.getSharedURL(attachment, SHARE_URL_TTL)
+            .map(Optional::of)
+            .defaultIfEmpty(Optional.<URI>empty());
+        var permalink = attachmentService.getPermalink(attachment)
+            .map(Optional::of)
+            .defaultIfEmpty(Optional.<URI>empty())
+            .onErrorResume(e -> {
+                log.debug("读取附件直链失败，按预签名链接处理", e);
+                return Mono.just(Optional.<URI>empty());
+            });
+        return shared.zipWith(permalink)
+            .flatMap(tuple -> {
+                var presigned = tuple.getT1().orElse(null);
+                var direct = tuple.getT2().orElse(null);
+                if (isCustomDomainPermalink(direct, presigned)) {
+                    return Mono.just(new DownloadTarget.RemoteUri(direct));
+                }
+                var uri = presigned != null ? presigned : direct;
+                if (uri == null) {
+                    return Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "文件已丢失"));
+                }
+                return Mono.just(new DownloadTarget.RemoteUri(uri));
+            });
+    }
+
+    private Mono<DownloadTarget> sharedOrPermalink(Attachment attachment) {
         return attachmentService.getSharedURL(attachment, SHARE_URL_TTL)
             .switchIfEmpty(Mono.defer(() -> attachmentService.getPermalink(attachment)))
             .map(uri -> (DownloadTarget) new DownloadTarget.RemoteUri(uri))
             .switchIfEmpty(Mono.error(new ResponseStatusException(HttpStatus.NOT_FOUND,
                 "文件已丢失")));
+    }
+
+    /** 仅当直链为绝对 http(s) 且与预签名 URL 的主机/端口不同（即配置了自定义域名）时采用。 */
+    private static boolean isCustomDomainPermalink(URI permalink, URI shared) {
+        if (permalink == null || shared == null) {
+            return false;
+        }
+        var scheme = permalink.getScheme();
+        if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        if (!StringUtils.hasText(permalink.getHost())
+            || !StringUtils.hasText(shared.getHost())) {
+            return false;
+        }
+        if (!permalink.getHost().equalsIgnoreCase(shared.getHost())) {
+            return true;
+        }
+        return effectivePort(permalink) != effectivePort(shared);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
     }
 
     private static MediaType mediaTypeOf(Attachment attachment, ShareLink.Item item) {
