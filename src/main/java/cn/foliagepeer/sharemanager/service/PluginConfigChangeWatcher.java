@@ -1,5 +1,6 @@
 package cn.foliagepeer.sharemanager.service;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import run.halo.app.extension.ConfigMap;
@@ -12,8 +13,8 @@ import run.halo.app.extension.Watcher;
  * <p>本 watcher 是插件设置页保存后的唯一实时刷新入口：直接解析事件携带的 ConfigMap
  * 内容，无需等待设置 Reconciler 失效 fetcher 缓存，后台保存设置后无需访问分享页即可即时生效。
  *
- * <p>Halo v2.27.3 未提供 unwatch API，{@link #dispose()} 是注销监听唯一手段；插件热重载时
- * Halo 的监听注册表可能累积 watcher 实例，但 dispose 后不会产生任何效果，不影响功能。
+ * <p>Halo 的 {@code WatcherComposite} 通过 {@link #registerDisposeHook(Runnable)} 注册移除回调；
+ * 插件停止调用 {@link #dispose()} 时触发钩子将本 watcher 从全局 composite 移除，避免热重载累积。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -23,7 +24,9 @@ public class PluginConfigChangeWatcher implements Watcher {
 
     private final String configMapName;
 
-    private volatile boolean disposed;
+    private final AtomicBoolean disposed = new AtomicBoolean(false);
+
+    private volatile Runnable disposeHook;
 
     @Override
     public void onAdd(Extension extension) {
@@ -44,7 +47,7 @@ public class PluginConfigChangeWatcher implements Watcher {
      */
     @Override
     public void onDelete(Extension extension) {
-        if (disposed || !(extension instanceof ConfigMap configMap)) {
+        if (disposed.get() || !(extension instanceof ConfigMap configMap)) {
             return;
         }
         if (!configMapName.equals(configMap.getMetadata().getName())) {
@@ -54,7 +57,7 @@ public class PluginConfigChangeWatcher implements Watcher {
     }
 
     private void applyIfMine(Extension extension) {
-        if (disposed || !(extension instanceof ConfigMap configMap)) {
+        if (disposed.get() || !(extension instanceof ConfigMap configMap)) {
             return;
         }
         if (!configMapName.equals(configMap.getMetadata().getName())) {
@@ -68,12 +71,30 @@ public class PluginConfigChangeWatcher implements Watcher {
     }
 
     @Override
+    public void registerDisposeHook(Runnable dispose) {
+        this.disposeHook = dispose;
+        if (disposed.get()) {
+            runDisposeHook();
+        }
+    }
+
+    @Override
     public void dispose() {
-        disposed = true;
+        if (disposed.compareAndSet(false, true)) {
+            runDisposeHook();
+        }
+    }
+
+    private synchronized void runDisposeHook() {
+        var hook = disposeHook;
+        if (hook != null) {
+            disposeHook = null;
+            hook.run();
+        }
     }
 
     @Override
     public boolean isDisposed() {
-        return disposed;
+        return disposed.get();
     }
 }

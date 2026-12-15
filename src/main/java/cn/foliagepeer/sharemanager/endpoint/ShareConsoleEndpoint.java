@@ -13,6 +13,7 @@ import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
 import cn.foliagepeer.sharemanager.service.UploadBatchGuard;
+import cn.foliagepeer.sharemanager.util.FileNames;
 import cn.foliagepeer.sharemanager.util.Ids;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
 import java.util.ArrayList;
@@ -310,7 +311,9 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
                         var file = files.get(i);
                         var rawPath = i < paths.size() ? paths.get(i) : file.filename();
                         var sanitized = ShareFileStorage.sanitizeRelPath(rawPath);
-                        var itemPath = sanitized == null ? Ids.randomId(12) : sanitized;
+                        var itemPath = sanitized == null
+                            ? FileNames.randomPathWithExtension(file.filename(), rawPath)
+                            : sanitized;
                         saves.add(attachmentUploadService.upload(name,
                                 link.getSpec().getTitle(), itemPath, file.content(),
                                 file.headers().getContentType())
@@ -465,7 +468,7 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             ? attachmentName : spec.getDisplayName();
         var path = ShareFileStorage.sanitizeRelPath(displayName);
         if (path == null) {
-            path = Ids.randomId(12);
+            path = FileNames.randomPathWithExtension(displayName);
         }
         var item = new ShareLink.Item();
         item.setId(Ids.randomId(8));

@@ -52,4 +52,28 @@ class ShareFileStorageTest {
         assertEquals("application/octet-stream", ShareFileStorage.mediaTypeFor("x.unknown"));
         assertEquals("application/octet-stream", ShareFileStorage.mediaTypeFor(null));
     }
+
+    @Test
+    void randomPathPreservesSafeExtension() {
+        var png = FileNames.randomPathWithExtension("a.png");
+        assertTrue(png.matches("[a-z2-9]{12}\\.png"), png);
+
+        var upper = FileNames.randomPathWithExtension("../x.PNG");
+        assertTrue(upper.matches("[a-z2-9]{12}\\.PNG"), upper);
+
+        var backslash = FileNames.randomPathWithExtension("C:\\dir\\report.pdf");
+        assertTrue(backslash.matches("[a-z2-9]{12}\\.pdf"), backslash);
+
+        var fromSecond = FileNames.randomPathWithExtension("noext", "../dir/photo.jpg");
+        assertTrue(fromSecond.matches("[a-z2-9]{12}\\.jpg"), fromSecond);
+    }
+
+    @Test
+    void randomPathFallsBackWithoutInvalidExtension() {
+        assertTrue(FileNames.randomPathWithExtension("noext", ".bashrc", "a.",
+            "a.toolongextension123", "a.p!ng").matches("[a-z2-9]{12}"));
+        assertTrue(FileNames.randomPathWithExtension().matches("[a-z2-9]{12}"));
+        assertTrue(FileNames.randomPathWithExtension((String[]) null)
+            .matches("[a-z2-9]{12}"));
+    }
 }

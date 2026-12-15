@@ -1,5 +1,6 @@
 package cn.foliagepeer.sharemanager.service;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -86,6 +87,34 @@ class PluginConfigChangeWatcherTest {
         watcher.onDelete(mock(Extension.class));
 
         verifyNoInteractions(settings);
+    }
+
+    @Test
+    void disposeInvokesRegisteredHookOnce() {
+        var watcher = new PluginConfigChangeWatcher(
+            mock(ShareSettingsService.class), "sharemanager-config");
+        var hook = mock(Runnable.class);
+
+        watcher.registerDisposeHook(hook);
+        verify(hook, never()).run();
+
+        watcher.dispose();
+        watcher.dispose();
+
+        verify(hook, times(1)).run();
+        assertTrue(watcher.isDisposed());
+    }
+
+    @Test
+    void registerHookAfterDisposeRunsImmediately() {
+        var watcher = new PluginConfigChangeWatcher(
+            mock(ShareSettingsService.class), "sharemanager-config");
+        watcher.dispose();
+
+        var hook = mock(Runnable.class);
+        watcher.registerDisposeHook(hook);
+
+        verify(hook, times(1)).run();
     }
 
     private static ConfigMap configMap(String name, String basic) {
