@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,6 +42,8 @@ class AttachmentDownloadServiceTest {
 
     private AttachmentService attachmentService;
 
+    private ShareSettingsService shareSettingsService;
+
     private PluginsRootGetter pluginsRootGetter;
 
     private AttachmentDownloadService service;
@@ -49,10 +52,12 @@ class AttachmentDownloadServiceTest {
     void setUp() throws Exception {
         client = mock(ReactiveExtensionClient.class);
         attachmentService = mock(AttachmentService.class);
+        shareSettingsService = mock(ShareSettingsService.class);
         pluginsRootGetter = mock(PluginsRootGetter.class);
         Files.createDirectories(workDir.resolve("plugins"));
         when(pluginsRootGetter.get()).thenReturn(workDir.resolve("plugins"));
-        service = new AttachmentDownloadService(client, attachmentService, pluginsRootGetter);
+        service = new AttachmentDownloadService(client, attachmentService,
+            shareSettingsService, pluginsRootGetter);
         service.initAttachmentsRoot();
     }
 
@@ -68,6 +73,7 @@ class AttachmentDownloadServiceTest {
 
         assertEquals(new DownloadTarget.RemoteUri(
             URI.create("https://s3.example/presigned")), target);
+        verify(attachmentService, never()).getPermalink(attachment);
     }
 
     @Test
@@ -99,6 +105,126 @@ class AttachmentDownloadServiceTest {
 
         assertEquals(new DownloadTarget.RemoteUri(
             URI.create("/upload/share-1/att-2")), target);
+    }
+
+    @Test
+    void resolvePrefersCustomDomainWhenEnabled() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(URI.create(
+                "https://bucket.s3.example/att-1?X-Amz-Signature=abc")));
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.just(URI.create("https://files.example.com/att-1")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(
+            URI.create("https://files.example.com/att-1")), target);
+    }
+
+    @Test
+    void resolveKeepsSharedUrlWhenPermalinkSameHost() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        var shared = URI.create("https://s3.example/att-1?X-Amz-Signature=abc");
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(shared));
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.just(URI.create("https://s3.example/att-1")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(shared), target);
+    }
+
+    @Test
+    void resolvePrefersCustomDomainWhenOnlyPortDiffers() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(URI.create(
+                "https://s3.example:9000/att-1?X-Amz-Signature=abc")));
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.just(URI.create("https://s3.example/att-1")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(
+            URI.create("https://s3.example/att-1")), target);
+    }
+
+    @Test
+    void resolveKeepsSharedUrlWhenPermalinkIsRelative() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        var shared = URI.create("https://s3.example/att-1?X-Amz-Signature=abc");
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(shared));
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.just(URI.create("/upload/share-1/att-1")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(shared), target);
+    }
+
+    @Test
+    void resolveKeepsSharedUrlWhenPermalinkMissing() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        var shared = URI.create("https://s3.example/att-1?X-Amz-Signature=abc");
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(shared));
+        when(attachmentService.getPermalink(attachment)).thenReturn(Mono.empty());
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(shared), target);
+    }
+
+    @Test
+    void resolveFallsBackToPermalinkWhenEnabledAndSharedMissing() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.empty());
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.just(URI.create("https://files.example.com/att-1")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(
+            URI.create("https://files.example.com/att-1")), target);
+    }
+
+    @Test
+    void resolveKeepsSharedUrlWhenPermalinkFails() {
+        var attachment = attachment("att-1", "s3");
+        stubPolicy("s3", "s3");
+        when(client.fetch(Attachment.class, "att-1")).thenReturn(Mono.just(attachment));
+        when(shareSettingsService.shouldPreferCustomDomain()).thenReturn(true);
+        var shared = URI.create("https://s3.example/att-1?X-Amz-Signature=abc");
+        when(attachmentService.getSharedURL(eq(attachment), any(Duration.class)))
+            .thenReturn(Mono.just(shared));
+        when(attachmentService.getPermalink(attachment))
+            .thenReturn(Mono.error(new IllegalStateException("boom")));
+
+        var target = service.resolve(item("att-1")).block();
+
+        assertEquals(new DownloadTarget.RemoteUri(shared), target);
     }
 
     @Test

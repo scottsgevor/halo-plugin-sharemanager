@@ -34,6 +34,11 @@ spec:
           value: true
           help: "关闭后隐藏分享页「打包下载全部」按钮并拒绝整包下载（403），单文件下载不受影响；整包下载由服务器打包，会消耗服务器带宽与 CPU。"
         - $formkit: checkbox
+          name: preferCustomDomain
+          label: 对象存储下载优先使用自定义域名
+          value: false
+          help: "开启后对象存储附件优先使用自定义域名直链，不暴露 Endpoint 与桶名；需域名公开可读，直链不受提取码/有效期/停用控制。无自定义域名时仍用预签名链接。"
+        - $formkit: checkbox
           name: autoCleanOrphanAttachments
           label: 自动清理孤儿分享附件
           value: true
