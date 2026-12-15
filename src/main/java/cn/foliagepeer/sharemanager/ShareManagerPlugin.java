@@ -10,6 +10,7 @@ import cn.foliagepeer.sharemanager.service.ProtectedAttachmentRegistry;
 import cn.foliagepeer.sharemanager.service.RateLimiter;
 import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
+import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +36,8 @@ public class ShareManagerPlugin extends BasePlugin {
     private final ShareLinkService shareLinkService;
 
     private final ShareZipService shareZipService;
+
+    private final ShareStatsService shareStatsService;
 
     private final AttachmentUploadService attachmentUploadService;
 
@@ -66,6 +69,7 @@ public class ShareManagerPlugin extends BasePlugin {
         RateLimiter rateLimiter,
         ShareLinkService shareLinkService,
         ShareZipService shareZipService,
+        ShareStatsService shareStatsService,
         AttachmentUploadService attachmentUploadService,
         ProtectedAttachmentRegistry protectedAttachmentRegistry,
         ProtectedAttachmentIndexer protectedAttachmentIndexer,
@@ -76,6 +80,7 @@ public class ShareManagerPlugin extends BasePlugin {
         this.rateLimiter = rateLimiter;
         this.shareLinkService = shareLinkService;
         this.shareZipService = shareZipService;
+        this.shareStatsService = shareStatsService;
         this.attachmentUploadService = attachmentUploadService;
         this.protectedAttachmentRegistry = protectedAttachmentRegistry;
         this.protectedAttachmentIndexer = protectedAttachmentIndexer;
@@ -99,6 +104,7 @@ public class ShareManagerPlugin extends BasePlugin {
         registerConfigWatcher();
         rateLimiter.startCleanup();
         shareZipService.startCleanup();
+        shareStatsService.startFlush();
         // 孤儿附件扫描：启动 1 小时后首次执行，此后每 24 小时一次
         orphanCleanupTask = Schedulers.boundedElastic().schedulePeriodically(
             () -> {
@@ -142,6 +148,7 @@ public class ShareManagerPlugin extends BasePlugin {
         stopped = true;
         rateLimiter.stopCleanup();
         shareZipService.stopCleanup();
+        shareStatsService.stopFlush();
         var orphanTask = orphanCleanupTask;
         if (orphanTask != null) {
             orphanTask.dispose();
