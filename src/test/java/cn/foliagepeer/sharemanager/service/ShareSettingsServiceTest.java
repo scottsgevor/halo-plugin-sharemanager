@@ -422,6 +422,9 @@ class ShareSettingsServiceTest {
         service.refresh().block();
         assertTrue(service.shouldPreferCustomDomain());
     }
+
+    @Test
+    void applyConfigMapUpdatesProtectionImmediatelyWithoutFetcher() {
         var fetcher = mock(ReactiveSettingFetcher.class);
         var service = new ShareSettingsService(fetcher,
             mock(ReactiveExtensionClient.class));
