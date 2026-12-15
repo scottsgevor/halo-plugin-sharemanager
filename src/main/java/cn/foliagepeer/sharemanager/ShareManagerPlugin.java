@@ -46,6 +46,8 @@ public class ShareManagerPlugin extends BasePlugin {
 
     private PluginConfigChangeWatcher configWatcher;
 
+    private volatile boolean stopped;
+
     private Disposable orphanCleanupTask;
 
     private Disposable indexInitialTask;
@@ -82,6 +84,7 @@ public class ShareManagerPlugin extends BasePlugin {
 
     @Override
     public void start() {
+        stopped = false;
         // fail-closed 窗口从 start() 起算，精确覆盖首次索引重建
         protectedAttachmentRegistry.markStarted();
         schemeManager.register(ShareLink.class, indexSpecs -> {
@@ -136,6 +139,7 @@ public class ShareManagerPlugin extends BasePlugin {
 
     @Override
     public void stop() {
+        stopped = true;
         rateLimiter.stopCleanup();
         shareZipService.stopCleanup();
         var orphanTask = orphanCleanupTask;
@@ -170,9 +174,18 @@ public class ShareManagerPlugin extends BasePlugin {
                 : plugin.getSpec().getConfigMapName())
             .filter(StringUtils::hasText)
             .subscribe(configMapName -> {
-                configWatcher = new PluginConfigChangeWatcher(
+                if (stopped) {
+                    return;
+                }
+                var watcher = new PluginConfigChangeWatcher(
                     shareSettingsService, configMapName);
-                client.watch(configWatcher);
+                configWatcher = watcher;
+                client.watch(watcher);
+                if (stopped) {
+                    watcher.dispose();
+                    configWatcher = null;
+                    return;
+                }
                 log.info("已监听插件配置变更: {}", configMapName);
             }, e -> log.warn("注册插件配置监听失败", e));
     }

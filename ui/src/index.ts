@@ -16,6 +16,7 @@ export default definePlugin({
         meta: {
           title: '文件分享管理',
           searchable: true,
+          permissions: ['plugin:sharemanager:share:view', 'plugin:sharemanager:share:manage'],
           menu: {
             name: '文件分享管理',
             group: 'content',

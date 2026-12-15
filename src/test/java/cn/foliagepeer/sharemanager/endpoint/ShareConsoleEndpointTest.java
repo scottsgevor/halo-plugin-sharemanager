@@ -38,6 +38,7 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 import org.springframework.http.codec.multipart.FilePart;
+import org.springframework.http.codec.multipart.FormFieldPart;
 import org.springframework.http.codec.multipart.Part;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -541,6 +542,53 @@ class ShareConsoleEndpointTest {
 
         verify(uploadBatchGuard).begin("share01");
         verify(uploadBatchGuard).end("share01");
+    }
+
+    @Test
+    void uploadItemsFallsBackToRandomPathPreservingExtension() {
+        assertUploadFallbackPath("evil.png", "../evil.png",
+            "[a-z2-9]{12}\\.png");
+    }
+
+    @Test
+    void uploadItemsFallsBackToRandomPathWhenPathBlank() {
+        assertUploadFallbackPath("a.jpg", "",
+            "[a-z2-9]{12}\\.jpg");
+    }
+
+    @SuppressWarnings("unchecked")
+    private void assertUploadFallbackPath(String filename, String rawPath,
+                                          String expectedPattern) {
+        when(shareLinkService.findByName("share01"))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        var file = filePart(filename);
+        var pathPart = mock(FormFieldPart.class);
+        when(pathPart.value()).thenReturn(rawPath);
+        MultiValueMap<String, Part> parts = new LinkedMultiValueMap<>();
+        parts.add("files", file);
+        parts.add("paths", pathPart);
+        var request = mock(ServerRequest.class);
+        when(request.pathVariable("name")).thenReturn("share01");
+        when(request.multipartData()).thenReturn(Mono.just(parts));
+
+        when(attachmentUploadService.upload(eq("share01"), anyString(), anyString(),
+            any(Flux.class), any())).thenReturn(Mono.just(attachment("att-path")));
+        when(shareLinkService.appendItems(eq("share01"), anyList()))
+            .thenReturn(Mono.just(shareLink("share01", "标题")));
+        when(client.fetch(ShareStat.class, "share01")).thenReturn(Mono.empty());
+
+        evaluate(endpoint.uploadItems(request), "ROLE_sharemanager-role-manage");
+
+        var pathCaptor = ArgumentCaptor.forClass(String.class);
+        verify(attachmentUploadService).upload(eq("share01"), anyString(),
+            pathCaptor.capture(), any(Flux.class), any());
+        assertTrue(pathCaptor.getValue().matches(expectedPattern),
+            pathCaptor.getValue());
+        var itemsCaptor = ArgumentCaptor.forClass(List.class);
+        verify(shareLinkService).appendItems(eq("share01"), itemsCaptor.capture());
+        var items = (List<ShareLink.Item>) itemsCaptor.getValue();
+        assertEquals(1, items.size());
+        assertEquals(pathCaptor.getValue(), items.get(0).getPath());
     }
 
     @Test
