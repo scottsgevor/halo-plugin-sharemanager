@@ -683,11 +683,9 @@
           lockView();
         } else {
           lockView();
-          filesEl.textContent = '';
-          var div = document.createElement('div');
-          div.className = 'empty';
-          div.textContent = error.message || '加载失败';
-          filesEl.appendChild(div);
+          if (unlockMsg) {
+            unlockMsg.textContent = error.message || '加载失败';
+          }
         }
       });
     }
