@@ -76,6 +76,10 @@ public class ShareSettingsService {
     private final AtomicReference<Boolean> autoCleanOrphanAttachments =
         new AtomicReference<>(true);
 
+    private final AtomicReference<Boolean> zipDownloadEnabled = new AtomicReference<>(true);
+
+    private final AtomicReference<Boolean> preferCustomDomain = new AtomicReference<>(false);
+
     /** 已应用的 ConfigMap 版本；防止并发保存与 watcher 乱序导致旧值覆盖新值。 */
     private final AtomicLong appliedVersion = new AtomicLong(Long.MIN_VALUE);
 
@@ -91,7 +95,9 @@ public class ShareSettingsService {
     public record BasicSettings(String sharePrefix, String attachmentPolicyName,
                                 Boolean deleteShareAttachments, String trustedProxyCidrs,
                                 Boolean protectImportedAttachments,
-                                Boolean autoCleanOrphanAttachments) {
+                                Boolean autoCleanOrphanAttachments,
+                                Boolean zipDownloadEnabled,
+                                Boolean preferCustomDomain) {
     }
 
     private static final int MAX_TRUSTED_PROXIES = 16;
@@ -139,6 +145,10 @@ public class ShareSettingsService {
         autoCleanOrphanAttachments.set(settings == null
             || settings.autoCleanOrphanAttachments() == null
             || settings.autoCleanOrphanAttachments());
+        zipDownloadEnabled.set(settings == null || settings.zipDownloadEnabled() == null
+            || settings.zipDownloadEnabled());
+        preferCustomDomain.set(settings != null
+            && Boolean.TRUE.equals(settings.preferCustomDomain()));
     }
 
     private static List<ClientIpResolver.Cidr> parseTrustedProxies(String raw) {
@@ -241,6 +251,14 @@ public class ShareSettingsService {
     /** 后台定时孤儿扫描是否执行；关闭不影响请求级回滚。 */
     public boolean shouldAutoCleanOrphanAttachments() {
         return Boolean.TRUE.equals(autoCleanOrphanAttachments.get());
+    }
+
+    public boolean isZipDownloadEnabled() {
+        return Boolean.TRUE.equals(zipDownloadEnabled.get());
+    }
+
+    public boolean shouldPreferCustomDomain() {
+        return Boolean.TRUE.equals(preferCustomDomain.get());
     }
 
     /**

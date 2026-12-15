@@ -87,6 +87,7 @@ public class SharePageRouter implements RouterFunction<ServerResponse> {
                 model.put("hasPassword", hasPassword);
                 model.put("unlocked", unlocked);
                 model.put("token", validToken);
+                model.put("zipEnabled", shareSettingsService.isZipDownloadEnabled());
                 model.put("error", false);
                 var expiresAt = link.getSpec().getExpiresAt();
                 model.put("expiresAt", expiresAt == null ? null : expiresAt.toString());

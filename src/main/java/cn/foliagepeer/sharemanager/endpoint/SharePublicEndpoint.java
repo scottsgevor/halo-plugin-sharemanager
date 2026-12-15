@@ -180,6 +180,11 @@ public class SharePublicEndpoint implements CustomEndpoint {
                 if (!itemId.isEmpty()) {
                     return downloadSingle(request, shareName, link, items, itemId);
                 }
+                if (!shareSettingsService.isZipDownloadEnabled()) {
+                    return ServerResponse.status(HttpStatus.FORBIDDEN)
+                        .contentType(APPLICATION_JSON)
+                        .bodyValue(Map.of("message", "打包下载已关闭"));
+                }
                 if (head) {
                     // ZIP 体积需实际打包才可知，HEAD 直接 405，绝不触发打包
                     return ServerResponse.status(HttpStatus.METHOD_NOT_ALLOWED)

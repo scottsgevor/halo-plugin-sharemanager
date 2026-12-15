@@ -165,4 +165,8 @@ describe('share page copy guards', () => {
     expect(html).toContain('下载失败，请重试')
     expect(html).toContain('status: 0')
   })
+
+  it('renders the zip button only when zip download is enabled', () => {
+    expect(html).toMatch(/<button[^>]*id="zip-btn"[^>]*th:if="\$\{zipEnabled\}"/)
+  })
 })

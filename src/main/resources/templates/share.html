@@ -255,7 +255,7 @@
 
     <div id="files-view">
       <div class="toolbar">
-        <button type="button" class="btn" id="zip-btn">打包下载全部</button>
+        <button type="button" class="btn" id="zip-btn" th:if="${zipEnabled}">打包下载全部</button>
         <button type="button" class="btn ghost" id="copy-link">复制分享链接</button>
         <input id="file-search" class="search" type="search" hidden
                placeholder="搜索文件…" aria-label="搜索文件"/>
