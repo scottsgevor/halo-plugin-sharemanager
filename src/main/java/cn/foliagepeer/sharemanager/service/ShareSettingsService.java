@@ -195,32 +195,62 @@ public class ShareSettingsService {
         var metadata = configMap.getMetadata();
         var version = metadata == null ? null : metadata.getVersion();
         var createdAt = metadata == null ? null : metadata.getCreationTimestamp();
-        if (createdAt != null
-            && (appliedCreation == null || createdAt.isAfter(appliedCreation))) {
-            // ConfigMap 被删除重建：版本号从头开始，重置门控后再按新版本应用
-            appliedVersion.set(Long.MIN_VALUE);
-            appliedCreation = createdAt;
+        if (createdAt != null && appliedCreation != null
+            && createdAt.isBefore(appliedCreation)) {
+            // 旧世代对象的延迟事件：无论 version 多大都不得覆盖新世代配置
+            log.debug("忽略旧世代 ConfigMap 事件: createdAt={} < {}",
+                createdAt, appliedCreation);
+            return;
         }
-        if (version != null && version < appliedVersion.get()) {
+        var newGeneration = createdAt != null
+            && (appliedCreation == null || createdAt.isAfter(appliedCreation));
+        if (!newGeneration && version != null && version < appliedVersion.get()) {
             log.debug("忽略过期的 ConfigMap 版本 {}（已应用 {}）",
                 version, appliedVersion.get());
             return;
         }
-        BasicSettings settings = null;
         var data = configMap.getData();
         var basic = data == null ? null : data.get("basic");
-        if (StringUtils.hasText(basic)) {
-            try {
-                settings = MAPPER.readValue(basic, BasicSettings.class);
-            } catch (JacksonException e) {
-                log.warn("解析插件设置 basic 组失败，沿用当前值", e);
-                return;
-            }
+        if (!StringUtils.hasText(basic)) {
+            log.debug("ConfigMap 缺少 basic 配置，保留当前设置");
+            return;
+        }
+        BasicSettings settings;
+        try {
+            settings = MAPPER.readValue(basic, BasicSettings.class);
+        } catch (JacksonException e) {
+            log.warn("解析插件设置 basic 组失败，沿用当前值", e);
+            return;
+        }
+        if (isBlankSettings(settings)) {
+            log.debug("ConfigMap basic 配置为空，保留当前设置");
+            return;
+        }
+        // 配置确认可应用后才推进世代游标与版本门控，避免空/无效配置改动游标
+        if (newGeneration) {
+            appliedVersion.set(Long.MIN_VALUE);
+            appliedCreation = createdAt;
         }
         if (version != null) {
             appliedVersion.accumulateAndGet(version, Math::max);
         }
         applySettings(settings);
+    }
+
+    private static boolean isBlankSettings(BasicSettings settings) {
+        return settings == null
+            || (isBlank(settings.sharePrefix())
+                && isBlank(settings.attachmentPolicyName())
+                && settings.deleteShareAttachments() == null
+                && isBlank(settings.trustedProxyCidrs())
+                && settings.protectImportedAttachments() == null
+                && settings.autoCleanOrphanAttachments() == null
+                && settings.zipDownloadEnabled() == null
+                && settings.preferCustomDomain() == null);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     /** ConfigMap 被删除/重建后重置版本门控，使重建的低版本配置仍可生效。 */

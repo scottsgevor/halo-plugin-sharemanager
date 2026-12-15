@@ -49,6 +49,16 @@ class ShareTokenServiceTest {
     }
 
     @Test
+    void issueTokenWithNullFingerprintRoundTrip() {
+        var service = service();
+        var token = service.issueToken("sharenm1", null);
+        var payload = service.parseToken(token);
+        assertTrue(payload.isPresent());
+        assertEquals("sharenm1", payload.get().shareName());
+        assertEquals("", payload.get().passwordFingerprint());
+    }
+
+    @Test
     void tamperedOrInvalidTokenRejected() {
         var service = service();
         var token = service.issueToken("sharenm1", service.fingerprint("Ab3k"));
@@ -115,5 +125,30 @@ class ShareTokenServiceTest {
         Files.write(dir.resolve("token.key"), key);
         var service = new ShareTokenService(() -> dir);
         assertEquals("Ab3k", service.decryptPassword(service.encryptPassword("Ab3k")));
+    }
+
+    @Test
+    void waitsForConcurrentlyWrittenKeyFile() throws Exception {
+        var dir = tempDir.resolve("concurrent");
+        Files.createDirectories(dir);
+        var keyFile = dir.resolve("token.key");
+        Files.write(keyFile, new byte[0]);
+        var key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        var writer = new Thread(() -> {
+            try {
+                Thread.sleep(30);
+                Files.write(keyFile, key);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }, "key-writer");
+        writer.start();
+        try {
+            var service = new ShareTokenService(() -> dir);
+            assertEquals("Ab3k", service.decryptPassword(service.encryptPassword("Ab3k")));
+        } finally {
+            writer.join();
+        }
     }
 }

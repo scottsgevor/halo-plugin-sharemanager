@@ -35,6 +35,12 @@ public class ShareTokenService {
 
     private static final int GCM_TAG_BITS = 128;
 
+    private static final int MASTER_KEY_BYTES = 32;
+
+    private static final int KEY_READ_RETRY_INTERVAL_MS = 20;
+
+    private static final int KEY_READ_MAX_ATTEMPTS = 25;
+
     private static final String PASSWORD_CHARSET =
         "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz";
 
@@ -106,7 +112,8 @@ public class ShareTokenService {
 
     public String issueToken(String shareName, String passwordFingerprint) {
         long expiresAt = Instant.now().plus(TOKEN_TTL).getEpochSecond();
-        var payload = shareName + "|" + passwordFingerprint + "|" + expiresAt;
+        var fingerprint = passwordFingerprint == null ? "" : passwordFingerprint;
+        var payload = shareName + "|" + fingerprint + "|" + expiresAt;
         var encodedPayload = B64_URL_ENCODER.encodeToString(
             payload.getBytes(StandardCharsets.UTF_8));
         var signature = B64_URL_ENCODER.encodeToString(
@@ -169,7 +176,7 @@ public class ShareTokenService {
         try {
             Files.createDirectories(dir);
             if (Files.notExists(keyFile)) {
-                byte[] key = new byte[32];
+                byte[] key = new byte[MASTER_KEY_BYTES];
                 RANDOM.nextBytes(key);
                 try {
                     Files.write(keyFile, key, StandardOpenOption.CREATE_NEW,
@@ -184,13 +191,35 @@ public class ShareTokenService {
                     // 多副本并发首次启动：另一副本已创建密钥，读取已有值
                 }
             }
-            byte[] key = Files.readAllBytes(keyFile);
-            if (key.length < 32) {
+            var key = readMasterKey(keyFile);
+            if (key == null) {
                 throw new IllegalStateException("token.key 内容损坏，请删除后重启插件");
             }
             return key;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * 读取主密钥；多副本并发首次启动时创建方可能尚未写完 32 字节，
+     * 读到不完整内容时短暂重试，仍不足返回 null。
+     */
+    private static byte[] readMasterKey(Path keyFile) throws IOException {
+        for (int attempt = 0; attempt < KEY_READ_MAX_ATTEMPTS; attempt++) {
+            var key = Files.readAllBytes(keyFile);
+            if (key.length >= MASTER_KEY_BYTES) {
+                return key;
+            }
+            if (attempt + 1 < KEY_READ_MAX_ATTEMPTS) {
+                try {
+                    Thread.sleep(KEY_READ_RETRY_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+        }
+        return null;
     }
 }

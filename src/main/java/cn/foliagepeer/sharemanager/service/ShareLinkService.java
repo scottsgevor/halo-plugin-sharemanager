@@ -440,11 +440,15 @@ public class ShareLinkService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                 "访问令牌无效，请先输入提取码"));
         if (!Objects.equals(link.getMetadata().getName(), payload.shareName())
-            || !Objects.equals(link.getSpec().getPasswordFingerprint(),
-            payload.passwordFingerprint())) {
+            || !Objects.equals(normalizeFingerprint(link.getSpec().getPasswordFingerprint()),
+            normalizeFingerprint(payload.passwordFingerprint()))) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED,
                 "访问令牌无效，请重新输入提取码");
         }
+    }
+
+    private static String normalizeFingerprint(String fingerprint) {
+        return fingerprint == null ? "" : fingerprint;
     }
 
     public String issueToken(ShareLink link) {
