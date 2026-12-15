@@ -238,6 +238,8 @@ class SharePublicEndpointTest {
             response.headers().getLocation());
         assertEquals("no-store",
             response.headers().getFirst(HttpHeaders.CACHE_CONTROL));
+        assertEquals("nosniff",
+            response.headers().getFirst("X-Content-Type-Options"));
     }
 
     @Test
@@ -415,11 +417,58 @@ class SharePublicEndpointTest {
         client().get().uri("/sharelinks/demo/download")
             .exchange()
             .expectStatus().isEqualTo(HttpStatus.FORBIDDEN)
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
             .expectBody().jsonPath("$.message").isEqualTo("打包下载已关闭");
 
         verifyNoInteractions(shareZipStreamService);
         verify(shareStatsService, never()).recordDownload(any());
         verify(shareStatsService, never()).recordFileDownload(any(), any());
+    }
+
+    @Test
+    void zipBusyReturns429WithNoStore() {
+        var item = item("i1");
+        var link = enabledShare("demo");
+        link.getSpec().setItems(List.of(item));
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(link));
+        when(attachmentDownloadService.resolve(item)).thenReturn(Mono.just(
+            new DownloadTarget.LocalFile(Path.of("/x"), "x.txt", MediaType.TEXT_PLAIN)));
+        when(shareZipStreamService.zipFlux(anyList()))
+            .thenThrow(new ShareZipStreamService.SlotUnavailableException("busy"));
+
+        client().get().uri("/sharelinks/demo/download")
+            .exchange()
+            .expectStatus().isEqualTo(HttpStatus.TOO_MANY_REQUESTS)
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+            .expectBody().jsonPath("$.message").isEqualTo("打包任务繁忙，请稍后重试");
+    }
+
+    @Test
+    void filesResponseIncludesSecurityHeaders() {
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(enabledShare("demo")));
+
+        client().get().uri("/sharelinks/demo/files")
+            .exchange()
+            .expectStatus().isOk()
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+            .expectBody().jsonPath("$.items").isArray();
+    }
+
+    @Test
+    void verifyResponseIncludesSecurityHeaders() {
+        when(shareLinkService.findBySlug("demo")).thenReturn(Mono.just(share("demo", false)));
+
+        client().post().uri("/verifications")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(new SharePublicEndpoint.VerifyRequest("demo", "x"))
+            .exchange()
+            .expectStatus().isOk()
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff")
+            .expectBody().jsonPath("$.token").isEqualTo("");
     }
 
     @Test
@@ -492,7 +541,9 @@ class SharePublicEndpointTest {
         client().get().uri("/sharelinks/demo/download")
             .exchange()
             .expectStatus().isOk()
-            .expectHeader().exists(HttpHeaders.CONTENT_DISPOSITION);
+            .expectHeader().exists(HttpHeaders.CONTENT_DISPOSITION)
+            .expectHeader().valueEquals(HttpHeaders.CACHE_CONTROL, "no-store")
+            .expectHeader().valueEquals("X-Content-Type-Options", "nosniff");
     }
 
     private WebTestClient client() {

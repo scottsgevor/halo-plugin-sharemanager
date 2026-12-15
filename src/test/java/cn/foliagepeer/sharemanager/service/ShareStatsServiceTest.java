@@ -186,6 +186,43 @@ class ShareStatsServiceTest {
         verify(client, never()).create(any(FileStat.class));
     }
 
+    @Test
+    void deleteStatsClearsPendingRecordedDuringDelete() {
+        when(client.listAll(eq(FileStat.class), any(ListOptions.class), any(Sort.class)))
+            .thenAnswer(invocation -> {
+                service.recordAccess("s1");
+                service.recordFileDownload("s1", "i1");
+                return Flux.empty();
+            });
+        when(client.fetch(ShareStat.class, "s1")).thenReturn(Mono.empty());
+        when(client.create(any(ShareStat.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(client.create(any(FileStat.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.recordAccess("s1");
+        service.deleteStats("s1").block();
+        service.flush().block();
+
+        verify(client, never()).create(any(ShareStat.class));
+        verify(client, never()).create(any(FileStat.class));
+    }
+
+    @Test
+    void deleteFileStatClearsPendingRecordedDuringDelete() {
+        when(client.fetch(FileStat.class, "s1-i1")).thenAnswer(invocation -> {
+            service.recordFileDownload("s1", "i1");
+            return Mono.empty();
+        });
+        when(client.create(any(FileStat.class)))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        service.deleteFileStat("s1", "i1").block();
+        service.flush().block();
+
+        verify(client, never()).create(any(FileStat.class));
+    }
+
     private static ShareStat shareStat(String name, long access, long download,
                                        Instant lastAccessAt) {
         var stat = new ShareStat();

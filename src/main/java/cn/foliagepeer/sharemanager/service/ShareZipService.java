@@ -162,11 +162,13 @@ public class ShareZipService {
                     .subscribeOn(Schedulers.boundedElastic()))
                 .flatMap(zip -> uploadEntries(zip, shareName, shareTitle)
                     .doFinally(signal -> closeQuietly(zip)))
-                // ZIP 损坏属于用户输入错误，转为 400；其它 I/O 错误保持 500
+                // ZIP 损坏/超限属于用户输入错误，转为 400；其它 I/O 错误保持 500
                 .onErrorMap(e -> e instanceof ZipException
                     ? new ResponseStatusException(HttpStatus.BAD_REQUEST,
                         "ZIP 解析失败或文件不是有效 ZIP")
-                    : e)
+                    : e instanceof ZipLimitException
+                        ? new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage())
+                        : e)
                 .doFinally(signal -> deleteQuietly(temp));
         });
     }
@@ -174,7 +176,7 @@ public class ShareZipService {
     private Mono<List<ShareLink.Item>> uploadEntries(ZipFile zip, String shareName,
                                                      String shareTitle) {
         if (zip.size() > maxEntries) {
-            return Mono.error(new IllegalArgumentException(
+            return Mono.error(new ZipLimitException(
                 "ZIP 条目数超过限制（最大 " + maxEntries + "）"));
         }
         var paths = new HashSet<String>();
@@ -286,6 +288,14 @@ public class ShareZipService {
     private record TempEntry(Path path, long size) {
     }
 
+    /** ZIP 条目数/单文件/累计解压大小超过限制的用户输入错误，由 uploadZip 统一映射为 400。 */
+    private static final class ZipLimitException extends IOException {
+
+        ZipLimitException(String message) {
+            super(message);
+        }
+    }
+
     /**
      * 单 entry 与累计解压大小上限。
      */
@@ -332,10 +342,10 @@ public class ShareZipService {
         private void account(long bytes) throws IOException {
             entryBytes += bytes;
             if (entryBytes > maxEntrySize) {
-                throw new IOException("ZIP 内单文件超过大小限制: " + entryName);
+                throw new ZipLimitException("ZIP 内单文件超过大小限制: " + entryName);
             }
             if (totalBytes.addAndGet(bytes) > maxTotalUncompressed) {
-                throw new IOException("ZIP 解压总大小超过限制");
+                throw new ZipLimitException("ZIP 解压总大小超过限制");
             }
         }
     }

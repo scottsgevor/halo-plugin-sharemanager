@@ -9,8 +9,10 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Sort;
@@ -41,6 +43,8 @@ public class ShareStatsService {
     private final Map<String, PendingFileStat> pendingFiles = new HashMap<>();
 
     private final AtomicBoolean flushing = new AtomicBoolean(false);
+
+    private final Semaphore persistLock = new Semaphore(1);
 
     private volatile Disposable flushTask;
 
@@ -142,6 +146,10 @@ public class ShareStatsService {
     }
 
     Mono<Void> flush() {
+        return withPersistLock(this::doFlush);
+    }
+
+    private Mono<Void> doFlush() {
         List<ShareSnapshot> shares;
         List<FileSnapshot> files;
         synchronized (pendingLock) {
@@ -294,32 +302,56 @@ public class ShareStatsService {
 
     public Mono<Void> deleteFileStat(String shareName, String itemId) {
         var name = fileStatName(shareName, itemId);
-        synchronized (pendingLock) {
-            pendingFiles.remove(name);
-        }
-        return client.fetch(FileStat.class, name)
-            .flatMap(client::delete)
-            .then();
+        return withPersistLock(() -> {
+            clearPendingFile(name);
+            return client.fetch(FileStat.class, name)
+                .flatMap(client::delete)
+                .then()
+                .doFinally(signal -> clearPendingFile(name));
+        });
     }
 
     public Mono<Void> deleteStats(String shareName) {
+        return withPersistLock(() -> {
+            clearPendingShare(shareName);
+            var options = ListOptions.builder()
+                .labelSelector()
+                .eq(ShareManagerConstants.LABEL_SHARE, shareName)
+                .end()
+                .build();
+            return client.listAll(FileStat.class, options, Sort.unsorted())
+                .flatMap(client::delete)
+                .then(client.fetch(ShareStat.class, shareName).flatMap(client::delete).then())
+                .onErrorResume(e -> {
+                    log.warn("清理分享统计失败: {}", shareName, e);
+                    return Mono.empty();
+                })
+                .doFinally(signal -> clearPendingShare(shareName));
+        });
+    }
+
+    private <T> Mono<T> withPersistLock(Supplier<Mono<T>> action) {
+        return Mono.usingWhen(
+            Mono.fromCallable(() -> {
+                persistLock.acquire();
+                return Boolean.TRUE;
+            }).subscribeOn(Schedulers.boundedElastic()),
+            ignored -> action.get(),
+            ignored -> Mono.fromRunnable(persistLock::release));
+    }
+
+    private void clearPendingShare(String shareName) {
         synchronized (pendingLock) {
             pendingShares.remove(shareName);
             pendingFiles.entrySet().removeIf(entry ->
                 shareName.equals(entry.getValue().shareName));
         }
-        var options = ListOptions.builder()
-            .labelSelector()
-            .eq(ShareManagerConstants.LABEL_SHARE, shareName)
-            .end()
-            .build();
-        return client.listAll(FileStat.class, options, Sort.unsorted())
-            .flatMap(client::delete)
-            .then(client.fetch(ShareStat.class, shareName).flatMap(client::delete).then())
-            .onErrorResume(e -> {
-                log.warn("清理分享统计失败: {}", shareName, e);
-                return Mono.empty();
-            });
+    }
+
+    private void clearPendingFile(String fileStatName) {
+        synchronized (pendingLock) {
+            pendingFiles.remove(fileStatName);
+        }
     }
 
     private static boolean isRetryableConflict(Throwable e) {
