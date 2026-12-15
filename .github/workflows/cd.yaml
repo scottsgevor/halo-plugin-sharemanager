@@ -12,4 +12,7 @@ jobs:
       contents: write
     with:
       ui-path: "ui"
-      skip-appstore-release: true
+      skip-appstore-release: false
+      app-id: "app-qnvqayit"
+    secrets:
+      halo-pat: ${{ secrets.HALO_PAT }}

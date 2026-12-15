@@ -40,4 +40,4 @@
 
 - 本项目**不在部署机本地编译**；构建与单元测试统一由 GitHub Actions（`./gradlew build` + UI vitest 步骤）完成，产物通过 CI Artifact 获取。
 - UI 使用 pnpm：升级 pnpm 版本时，`ui/package.json` 的 `packageManager`、`ui/build.gradle` 的 `pnpmVersion` 与 `ui/pnpm-lock.yaml` 三者必须同步。
-- 发布走 `cd.yaml`（Release published 触发），正式上架应用市场前保持 `skip-appstore-release: true`。
+- 发布走 `cd.yaml`（Release published 触发），发布时自动提交到 Halo 应用市场（`app-id: app-qnvqayit`，通过仓库 Secret `HALO_PAT` 传入可复用工作流的 `halo-pat`）；如需临时跳过应用市场发布，可将 `skip-appstore-release` 设为 `true`。
