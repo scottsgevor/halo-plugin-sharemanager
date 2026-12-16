@@ -351,7 +351,7 @@ load()
         </div>
       </VEmpty>
 
-      <VEntityContainer v-else>
+      <VEntityContainer v-else class="share-list-table">
         <VEntity v-for="item in items" :key="item.name">
           <template #start>
             <VEntityField
@@ -370,7 +370,7 @@ load()
             </VEntityField>
           </template>
           <template #end>
-            <div class="hidden items-center gap-4 md:flex">
+            <div class="share-meta-group">
               <VEntityField title="提取码" :width="96">
                 <template #description>
                   <code
@@ -383,7 +383,7 @@ load()
                   <span v-else class="text-gray-400">无</span>
                 </template>
               </VEntityField>
-              <div class="hidden lg:block">
+              <div class="share-expiry-col">
                 <VEntityField title="有效期" :width="150">
                   <template #description>
                     <VTag v-if="expiry(item).danger" theme="danger">已过期</VTag>
@@ -391,7 +391,7 @@ load()
                   </template>
                 </VEntityField>
               </div>
-              <div class="hidden xl:block">
+              <div class="share-content-col">
                 <VEntityField title="内容" :width="140">
                   <template #description>
                     <span
@@ -404,15 +404,20 @@ load()
                   </template>
                 </VEntityField>
               </div>
-              <div class="hidden xl:block">
+              <div class="share-stats-col">
                 <VEntityField title="访问 / 下载" :width="100">
                   <template #description>
-                    {{ item.accessCount }} / {{ item.downloadCount }}
+                    <span
+                      class="block max-w-full truncate"
+                      :title="`${item.accessCount} / ${item.downloadCount}`"
+                    >
+                      {{ item.accessCount }} / {{ item.downloadCount }}
+                    </span>
                   </template>
                 </VEntityField>
               </div>
             </div>
-            <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+            <div class="share-actions">
               <VStatusDot
                 :state="item.enabled ? 'success' : 'default'"
                 :text="item.enabled ? '启用中' : '已停用'"
@@ -513,3 +518,77 @@ load()
     </template>
   </VModal>
 </template>
+
+<style scoped>
+.share-list-table :deep(table) {
+  table-layout: fixed;
+}
+
+.share-list-table :deep(.entity-start-wrapper) {
+  width: auto;
+}
+
+.share-list-table :deep(.entity-start) {
+  min-width: 0;
+}
+
+.share-list-table :deep(.entity-end-wrapper) {
+  width: 224px;
+}
+
+.share-meta-group {
+  display: none;
+  align-items: center;
+  gap: 16px;
+}
+
+.share-expiry-col,
+.share-content-col,
+.share-stats-col {
+  display: none;
+}
+
+.share-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 40rem) {
+  .share-actions {
+    gap: 12px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 344px;
+  }
+
+  .share-meta-group {
+    display: flex;
+  }
+}
+
+@media (min-width: 64rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 508px;
+  }
+
+  .share-expiry-col {
+    display: block;
+  }
+}
+
+@media (min-width: 80rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 780px;
+  }
+
+  .share-content-col,
+  .share-stats-col {
+    display: block;
+  }
+}
+</style>
