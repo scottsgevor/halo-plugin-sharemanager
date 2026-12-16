@@ -278,7 +278,7 @@ load()
       <IconLink />
     </template>
     <template #actions>
-      <VSpace>
+      <VSpace class="share-header-actions">
         <span class="whitespace-nowrap text-sm text-gray-500">
           当前访问前缀：/{{ sharePrefix }}/
         </span>
@@ -351,47 +351,73 @@ load()
         </div>
       </VEmpty>
 
-      <VEntityContainer v-else>
+      <VEntityContainer v-else class="share-list-table">
         <VEntity v-for="item in items" :key="item.name">
           <template #start>
-            <VEntityField :title="item.title">
+            <VEntityField
+              :title="item.title"
+              max-width="min(28rem, 100%)"
+              class="min-w-0"
+            >
               <template #description>
-                <span class="break-all text-gray-400">
+                <span
+                  class="block max-w-full truncate text-gray-400"
+                  :title="`/${sharePrefix}/${item.slug}`"
+                >
                   /{{ sharePrefix }}/{{ item.slug }}
                 </span>
               </template>
             </VEntityField>
-            <VEntityField title="提取码" :width="110">
-              <template #description>
-                <code
-                  v-if="item.passwordEnabled"
-                  class="rounded bg-gray-100 px-1.5 py-0.5 text-xs tracking-wider text-gray-700"
-                >
-                  {{ item.password || '****' }}
-                </code>
-                <span v-else class="text-gray-400">无</span>
-              </template>
-            </VEntityField>
-            <VEntityField title="有效期" :width="150">
-              <template #description>
-                <VTag v-if="expiry(item).danger" theme="danger">已过期</VTag>
-                <span v-else>{{ expiry(item).text }}</span>
-              </template>
-            </VEntityField>
-            <VEntityField title="内容" :width="150">
-              <template #description>
-                {{ item.itemCount }} 个文件 ·
-                {{ formatBytes(item.totalSize) }}
-              </template>
-            </VEntityField>
-            <VEntityField title="访问 / 下载" :width="110">
-              <template #description>
-                {{ item.accessCount }} / {{ item.downloadCount }}
-              </template>
-            </VEntityField>
           </template>
           <template #end>
-            <div class="flex items-center gap-3">
+            <div class="share-meta-group">
+              <VEntityField title="提取码" :width="96">
+                <template #description>
+                  <code
+                    v-if="item.passwordEnabled"
+                    class="inline-block max-w-full truncate align-bottom rounded bg-gray-100 px-1.5 py-0.5 text-xs tracking-wider text-gray-700"
+                    :title="item.password || '****'"
+                  >
+                    {{ item.password || '****' }}
+                  </code>
+                  <span v-else class="text-gray-400">无</span>
+                </template>
+              </VEntityField>
+              <div class="share-expiry-col">
+                <VEntityField title="有效期" :width="150">
+                  <template #description>
+                    <VTag v-if="expiry(item).danger" theme="danger">已过期</VTag>
+                    <span v-else>{{ expiry(item).text }}</span>
+                  </template>
+                </VEntityField>
+              </div>
+              <div class="share-content-col">
+                <VEntityField title="内容" :width="168">
+                  <template #description>
+                    <span
+                      class="block max-w-full truncate"
+                      :title="`${item.itemCount} 个文件 · ${formatBytes(item.totalSize)}`"
+                    >
+                      {{ item.itemCount }} 个文件 ·
+                      {{ formatBytes(item.totalSize) }}
+                    </span>
+                  </template>
+                </VEntityField>
+              </div>
+              <div class="share-stats-col">
+                <VEntityField title="访问 / 下载" :width="100">
+                  <template #description>
+                    <span
+                      class="block max-w-full truncate"
+                      :title="`${item.accessCount} / ${item.downloadCount}`"
+                    >
+                      {{ item.accessCount }} / {{ item.downloadCount }}
+                    </span>
+                  </template>
+                </VEntityField>
+              </div>
+            </div>
+            <div class="share-actions">
               <VStatusDot
                 :state="item.enabled ? 'success' : 'default'"
                 :text="item.enabled ? '启用中' : '已停用'"
@@ -492,3 +518,83 @@ load()
     </template>
   </VModal>
 </template>
+
+<style scoped>
+.share-header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.share-list-table :deep(table) {
+  table-layout: fixed;
+}
+
+.share-list-table :deep(.entity-start-wrapper) {
+  width: auto;
+}
+
+.share-list-table :deep(.entity-start) {
+  min-width: 0;
+}
+
+.share-list-table :deep(.entity-end-wrapper) {
+  width: 224px;
+}
+
+.share-meta-group {
+  display: none;
+  align-items: center;
+  gap: 16px;
+}
+
+.share-expiry-col,
+.share-content-col,
+.share-stats-col {
+  display: none;
+}
+
+.share-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 40rem) {
+  .share-actions {
+    gap: 12px;
+  }
+}
+
+@media (min-width: 48rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 344px;
+  }
+
+  .share-meta-group {
+    display: flex;
+  }
+}
+
+@media (min-width: 64rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 508px;
+  }
+
+  .share-expiry-col {
+    display: block;
+  }
+}
+
+@media (min-width: 80rem) {
+  .share-list-table :deep(.entity-end-wrapper) {
+    width: 808px;
+  }
+
+  .share-content-col,
+  .share-stats-col {
+    display: block;
+  }
+}
+</style>
