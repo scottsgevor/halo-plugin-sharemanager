@@ -278,7 +278,7 @@ load()
       <IconLink />
     </template>
     <template #actions>
-      <VSpace>
+      <VSpace class="share-header-actions">
         <span class="whitespace-nowrap text-sm text-gray-500">
           当前访问前缀：/{{ sharePrefix }}/
         </span>
@@ -520,6 +520,12 @@ load()
 </template>
 
 <style scoped>
+.share-header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
 .share-list-table :deep(table) {
   table-layout: fixed;
 }

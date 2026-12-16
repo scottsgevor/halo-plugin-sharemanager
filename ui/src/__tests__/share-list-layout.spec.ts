@@ -46,6 +46,9 @@ describe('share link list layout guards', () => {
   })
 
   it('uses scoped fixed table layout and responsive column visibility', () => {
+    expect(source).toContain('class="share-header-actions"')
+    expect(styleBlock).toContain('.share-header-actions')
+    expect(styleBlock).toContain('flex-wrap: wrap')
     expect(styleBlock).toContain('table-layout: fixed')
     expect(styleBlock).toContain('width: 224px')
     expect(styleBlock).toContain('@media (min-width: 48rem)')
