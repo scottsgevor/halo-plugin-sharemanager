@@ -392,7 +392,7 @@ load()
                 </VEntityField>
               </div>
               <div class="share-content-col">
-                <VEntityField title="内容" :width="140">
+                <VEntityField title="内容" :width="168">
                   <template #description>
                     <span
                       class="block max-w-full truncate"
@@ -589,7 +589,7 @@ load()
 
 @media (min-width: 80rem) {
   .share-list-table :deep(.entity-end-wrapper) {
-    width: 780px;
+    width: 808px;
   }
 
   .share-content-col,
