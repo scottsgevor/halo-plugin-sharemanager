@@ -753,6 +753,7 @@ load()
 </template>
 
 <style scoped>
+@layer halo-plugins.sharemanager {
 .share-list-page {
   margin: 0;
 }
@@ -786,7 +787,7 @@ load()
 }
 
 .share-list-search :deep(.formkit-outer) {
-  width: 100%;
+  width: 100% !important;
 }
 
 .share-list-total {
@@ -850,7 +851,7 @@ load()
 }
 
 .share-list-table :deep(.entity-end-wrapper) {
-  width: 224px;
+  width: 224px !important;
 }
 
 .share-meta-group {
@@ -880,7 +881,7 @@ load()
 
 @media (min-width: 48rem) {
   .share-list-table :deep(.entity-end-wrapper) {
-    width: 344px;
+    width: 344px !important;
   }
 
   .share-meta-group {
@@ -890,7 +891,7 @@ load()
 
 @media (min-width: 64rem) {
   .share-list-table :deep(.entity-end-wrapper) {
-    width: 508px;
+    width: 508px !important;
   }
 
   .share-expiry-col {
@@ -900,12 +901,13 @@ load()
 
 @media (min-width: 80rem) {
   .share-list-table :deep(.entity-end-wrapper) {
-    width: 808px;
+    width: 808px !important;
   }
 
   .share-content-col,
   .share-stats-col {
     display: block;
   }
+}
 }
 </style>
