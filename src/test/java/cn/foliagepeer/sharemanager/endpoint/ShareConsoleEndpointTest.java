@@ -1,6 +1,9 @@
 package cn.foliagepeer.sharemanager.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -26,11 +29,14 @@ import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
 import cn.foliagepeer.sharemanager.service.UploadBatchGuard;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -43,14 +49,16 @@ import org.springframework.http.codec.multipart.Part;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.reactive.function.server.ServerRequest;
-import org.springframework.web.reactive.function.server.ServerResponse;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import run.halo.app.core.extension.attachment.Attachment;
 import run.halo.app.core.extension.attachment.Policy;
 import run.halo.app.core.user.service.RoleService;
+import run.halo.app.extension.ListOptions;
+import run.halo.app.extension.ListResult;
 import run.halo.app.extension.Metadata;
+import run.halo.app.extension.PageRequest;
 import run.halo.app.extension.ReactiveExtensionClient;
 
 class ShareConsoleEndpointTest {
@@ -278,6 +286,225 @@ class ShareConsoleEndpointTest {
         verify(client, never()).fetch(eq(Policy.class), anyString());
     }
 
+    @Test
+    void listDefaultsToCreationDescWithoutFilterQueriesOrCountBy() {
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 0, List.of())));
+        var optionsCaptor = ArgumentCaptor.forClass(ListOptions.class);
+        var pageCaptor = ArgumentCaptor.forClass(PageRequest.class);
+
+        var response = evaluate(endpoint.listShareLinks(listRequest(Map.of())),
+            "ROLE_sharemanager-role-view");
+
+        assertNotNull(response);
+        verify(client).listBy(eq(ShareLink.class), optionsCaptor.capture(), pageCaptor.capture());
+        assertNull(optionsCaptor.getValue().getFieldSelector());
+        assertEquals(1, pageCaptor.getValue().getPageNumber());
+        assertEquals(20, pageCaptor.getValue().getPageSize());
+        var order = pageCaptor.getValue().getSort().getOrderFor("metadata.creationTimestamp");
+        assertNotNull(order);
+        assertEquals(Sort.Direction.DESC, order.getDirection());
+        verify(client, never()).countBy(eq(ShareLink.class), any(ListOptions.class));
+    }
+
+    @Test
+    void listConditionsCoverKeywordStatePasswordAndTotalAll() {
+        var now = Instant.parse("2026-06-01T00:00:00Z");
+
+        assertNull(ShareConsoleEndpoint.buildListOptions("", null, null, now)
+            .getFieldSelector());
+        assertEquals(
+            "(spec.enabled = true AND (spec.expiresAt IS NULL OR spec.expiresAt > 2026-06-01T00:00:00Z))",
+            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.ACTIVE, now)
+                .toString());
+        assertEquals(
+            "(spec.enabled = false AND (spec.expiresAt IS NULL OR spec.expiresAt > 2026-06-01T00:00:00Z))",
+            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.DISABLED, now)
+                .toString());
+        assertEquals("spec.expiresAt <= 2026-06-01T00:00:00Z",
+            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.EXPIRED, now)
+                .toString());
+
+        var options = ShareConsoleEndpoint.buildListOptions("测试",
+            ShareConsoleEndpoint.ShareListState.ACTIVE, true, now);
+        var condition = options.toCondition().toString();
+        assertTrue(condition.contains("spec.title STARTS WITH 测试"));
+        assertTrue(condition.contains("spec.enabled = true"));
+        assertFalse(condition.contains("spec.expiresAt <= "));
+        assertTrue(condition.contains("spec.passwordEnabled = true"));
+        // active 条件中同时保留 expiresAt 为空的分支与 > now 分支
+        var activeCondition = ShareConsoleEndpoint.stateCondition(
+            ShareConsoleEndpoint.ShareListState.ACTIVE, now).toString();
+        assertTrue(activeCondition.contains("spec.expiresAt IS NULL"));
+        assertTrue(activeCondition.contains("spec.expiresAt > 2026-06-01T00:00:00Z"));
+
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 0, List.of())));
+        when(client.countBy(eq(ShareLink.class), any(ListOptions.class)))
+            .thenReturn(Mono.just(5L));
+        var optionsCaptor = ArgumentCaptor.forClass(ListOptions.class);
+        var request = listRequest(Map.of(
+            "keyword", " 测试 ",
+            "state", "active",
+            "passwordEnabled", "true"));
+        var response = evaluate(endpoint.listShareLinks(request),
+            "ROLE_sharemanager-role-manage");
+
+        assertNotNull(response);
+        verify(client).listBy(eq(ShareLink.class), optionsCaptor.capture(), any(PageRequest.class));
+        assertTrue(optionsCaptor.getValue().toCondition().toString()
+            .contains("spec.passwordEnabled = true"));
+        verify(client).countBy(eq(ShareLink.class), any(ListOptions.class));
+    }
+
+    @Test
+    void listCountByEmptyFallsBackToZeroWithoutDroppingResponse() {
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 0, List.of())));
+        when(client.countBy(eq(ShareLink.class), any(ListOptions.class)))
+            .thenReturn(Mono.empty());
+
+        var response = evaluate(endpoint.listShareLinks(listRequest(Map.of("keyword", "x"))),
+            "ROLE_sharemanager-role-manage");
+
+        assertNotNull(response);
+    }
+
+    @Test
+    void listOnlySortDoesNotRunUnfilteredCount() {
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 0, List.of())));
+        var pageCaptor = ArgumentCaptor.forClass(PageRequest.class);
+
+        evaluate(endpoint.listShareLinks(listRequest(Map.of("sort", "createdAt,asc"))),
+            "ROLE_sharemanager-role-manage");
+
+        verify(client, never()).countBy(eq(ShareLink.class), any(ListOptions.class));
+        verify(client).listBy(eq(ShareLink.class), any(ListOptions.class), pageCaptor.capture());
+        var order = pageCaptor.getValue().getSort().getOrderFor("metadata.creationTimestamp");
+        assertNotNull(order);
+        assertEquals(Sort.Direction.ASC, order.getDirection());
+    }
+
+    @Test
+    void parseListQueryNormalizesBlankParamsAndDefaults() {
+        var query = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
+            "page", "0",
+            "size", "1000",
+            "keyword", "  标题  ",
+            "state", "  ",
+            "passwordEnabled", "",
+            "sort", " ")));
+
+        assertEquals(1, query.page());
+        assertEquals(100, query.size());
+        assertEquals("标题", query.keyword());
+        assertNull(query.state());
+        assertNull(query.passwordEnabled());
+        assertNull(query.sort());
+        assertTrue(query.hasFilter());
+
+        var sortOnly = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
+            "sort", "title,asc")));
+        assertNull(sortOnly.state());
+        assertNull(sortOnly.passwordEnabled());
+        assertEquals("title,asc", sortOnly.sort());
+        assertFalse(sortOnly.hasFilter());
+
+        var filtered = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
+            "state", "disabled",
+            "passwordEnabled", "false",
+            "sort", "expiresAt,desc")));
+        assertEquals(ShareConsoleEndpoint.ShareListState.DISABLED, filtered.state());
+        assertEquals(Boolean.FALSE, filtered.passwordEnabled());
+        assertEquals("expiresAt,desc", filtered.sort());
+        assertTrue(filtered.hasFilter());
+    }
+
+    @Test
+    void resolveListSortSupportsWhitelistedOrdersAndSecondarySort() {
+        var defaultSort = ShareConsoleEndpoint.resolveListSort(null);
+        var defaultOrder = defaultSort.getOrderFor("metadata.creationTimestamp");
+        assertNotNull(defaultOrder);
+        assertEquals(Sort.Direction.DESC, defaultOrder.getDirection());
+
+        var title = ShareConsoleEndpoint.resolveListSort("title,asc");
+        var titleOrder = title.getOrderFor("spec.title");
+        assertNotNull(titleOrder);
+        assertEquals(Sort.Direction.ASC, titleOrder.getDirection());
+
+        for (var direction : List.of(Sort.Direction.ASC, Sort.Direction.DESC)) {
+            var suffix = direction == Sort.Direction.ASC ? "asc" : "desc";
+            var sort = ShareConsoleEndpoint.resolveListSort("expiresAt," + suffix);
+            var primary = sort.getOrderFor("spec.expiresAtSort");
+            var secondary = sort.getOrderFor("metadata.creationTimestamp");
+            assertNotNull(primary);
+            assertNotNull(secondary);
+            assertEquals(direction, primary.getDirection());
+            assertEquals(Sort.Direction.DESC, secondary.getDirection());
+        }
+
+        for (var invalid : List.of("bad,asc", "createdAt", "spec.title,asc",
+            "createdAt,sideways")) {
+            var error = assertThrows(ResponseStatusException.class,
+                () -> ShareConsoleEndpoint.resolveListSort(invalid));
+            assertEquals(400, error.getStatusCode().value(), invalid);
+        }
+    }
+
+    @Test
+    void listRejectsNonEmptyInvalidParamsWith400() {
+        for (var params : List.of(
+            Map.of("state", "bad"),
+            Map.of("passwordEnabled", "maybe"),
+            Map.of("sort", "bad,asc"),
+            Map.of("sort", "createdAt"))) {
+            var request = listRequest(params);
+            var error = assertThrows(ResponseStatusException.class,
+                () -> evaluate(endpoint.listShareLinks(request),
+                    "ROLE_sharemanager-role-manage"));
+            assertEquals(400, error.getStatusCode().value(), params.toString());
+        }
+    }
+
+    @Test
+    void listDecryptsPasswordForManageRoleOnly() {
+        var link = shareLink("share01", "标题");
+        link.getSpec().setPasswordEnabled(true);
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 1, List.of(link))));
+        when(client.fetch(eq(ShareStat.class), anyString())).thenReturn(Mono.empty());
+        when(shareLinkService.decryptPasswordForAdmin(link)).thenReturn("Ab3k");
+
+        evaluate(endpoint.listShareLinks(listRequest(Map.of())),
+            "ROLE_sharemanager-role-manage");
+
+        verify(shareLinkService).decryptPasswordForAdmin(link);
+    }
+
+    @Test
+    void listDoesNotDecryptPasswordForViewRole() {
+        var link = shareLink("share01", "标题");
+        link.getSpec().setPasswordEnabled(true);
+        when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
+            .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 1, List.of(link))));
+        when(client.fetch(eq(ShareStat.class), anyString())).thenReturn(Mono.empty());
+
+        evaluate(endpoint.listShareLinks(listRequest(Map.of())),
+            "ROLE_sharemanager-role-view");
+
+        verify(shareLinkService, never()).decryptPasswordForAdmin(any(ShareLink.class));
+    }
+
+    private static ServerRequest listRequest(Map<String, String> params) {
+        var request = mock(ServerRequest.class);
+        when(request.queryParam(anyString())).thenAnswer(invocation -> {
+            var name = invocation.getArgument(0, String.class);
+            return Optional.ofNullable(params.get(name));
+        });
+        return request;
+    }
+
     private static ServerRequest updateRequest(String policyName, Boolean delete) {
         return updateRequest(new ShareConsoleEndpoint.ConfigUpdateRequest(
             null, policyName, delete, null, null, null, null, null));
@@ -298,13 +525,13 @@ class ShareConsoleEndpointTest {
         return policy;
     }
 
-    private static void evaluate(Mono<?> mono, String... authorities) {
+    private static <T> T evaluate(Mono<T> mono, String... authorities) {
         var granted = java.util.Arrays.stream(authorities)
             .map(SimpleGrantedAuthority::new)
             .toList();
         var authentication = new UsernamePasswordAuthenticationToken("tester", "n/a", granted);
         var context = new SecurityContextImpl(authentication);
-        mono.contextWrite(ReactiveSecurityContextHolder.withSecurityContext(Mono.just(context)))
+        return mono.contextWrite(ReactiveSecurityContextHolder.withSecurityContext(Mono.just(context)))
             .block();
     }
 

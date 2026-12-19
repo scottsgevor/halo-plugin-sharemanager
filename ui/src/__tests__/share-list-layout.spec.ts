@@ -45,6 +45,18 @@ describe('share link list layout guards', () => {
     expect(endSlot).toContain(':title="item.password || \'****\'"')
   })
 
+  it('keeps the Issue #120 table layout while adding the scoped toolbar', () => {
+    expect(source).toContain('class="share-list-toolbar"')
+    expect(source).toContain('.share-list-toolbar')
+    expect(source).toContain('.share-list-toolbar-row')
+    expect(source).toContain('.share-list-filters')
+    expect(styleBlock).toContain('table-layout: fixed')
+    expect(styleBlock).toContain('width: 224px')
+    expect(styleBlock).toContain('width: 344px')
+    expect(styleBlock).toContain('width: 508px')
+    expect(styleBlock).toContain('width: 808px')
+  })
+
   it('uses scoped fixed table layout and responsive column visibility', () => {
     expect(source).toContain('class="share-header-actions"')
     expect(styleBlock).toContain('.share-header-actions')

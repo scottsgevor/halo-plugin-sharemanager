@@ -5,6 +5,7 @@ import type {
   ShareLinkVo,
   ShareStatsVo,
 } from '@/types'
+import type { ShareSortValue, ShareStateFilter } from '../share-list-query'
 
 export const CONSOLE_API = '/apis/console.api.sharemanager.foliagepeer.cn/v1alpha1'
 
@@ -63,8 +64,30 @@ export async function listShareLinks(params: {
   page: number
   size: number
   keyword?: string
+  state?: ShareStateFilter
+  passwordEnabled?: boolean
+  sort?: ShareSortValue
 }): Promise<ListResult> {
-  const { data } = await axiosInstance.get(`${CONSOLE_API}/sharelinks`, { params })
+  const query: Record<string, string | number | boolean> = {
+    page: params.page,
+    size: params.size,
+  }
+  const keyword = params.keyword?.trim()
+  if (keyword) {
+    query.keyword = keyword
+  }
+  if (params.state) {
+    query.state = params.state
+  }
+  if (params.passwordEnabled !== undefined) {
+    query.passwordEnabled = params.passwordEnabled
+  }
+  if (params.sort) {
+    query.sort = params.sort
+  }
+  const { data } = await axiosInstance.get(`${CONSOLE_API}/sharelinks`, {
+    params: query,
+  })
   return data
 }
 

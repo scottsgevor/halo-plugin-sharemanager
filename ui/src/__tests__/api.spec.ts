@@ -6,7 +6,7 @@ vi.mock('@halo-dev/api-client', () => ({
   axiosInstance: { get: mocks.get, put: mocks.put, post: mocks.post },
 }))
 
-import { saveConfig, uploadFiles } from '../api'
+import { listShareLinks, saveConfig, uploadFiles } from '../api'
 
 const API_BASE = '/apis/console.api.sharemanager.foliagepeer.cn/v1alpha1'
 const CONFIG_URL = `${API_BASE}/config`
@@ -47,6 +47,56 @@ describe('saveConfig', () => {
 
     expect(mocks.put).toHaveBeenCalledWith(CONFIG_URL, {
       deleteShareAttachments: false,
+    })
+  })
+})
+
+describe('listShareLinks', () => {
+  beforeEach(() => {
+    mocks.get.mockReset()
+  })
+
+  it('passes optional filter and sort params', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [], total: 0, page: 1, size: 20 } })
+
+    await listShareLinks({
+      page: 2,
+      size: 50,
+      keyword: ' 标题 ',
+      state: 'active',
+      passwordEnabled: false,
+      sort: 'expiresAt,asc',
+    })
+
+    expect(mocks.get).toHaveBeenCalledWith(`${API_BASE}/sharelinks`, {
+      params: {
+        page: 2,
+        size: 50,
+        keyword: '标题',
+        state: 'active',
+        passwordEnabled: false,
+        sort: 'expiresAt,asc',
+      },
+    })
+  })
+
+  it('omits undefined and blank optional params', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [], total: 0, page: 1, size: 20 } })
+
+    await listShareLinks({ page: 1, size: 20, keyword: '   ' })
+
+    expect(mocks.get).toHaveBeenCalledWith(`${API_BASE}/sharelinks`, {
+      params: { page: 1, size: 20 },
+    })
+  })
+
+  it('keeps passwordEnabled=true when present', async () => {
+    mocks.get.mockResolvedValue({ data: { items: [], total: 0, page: 1, size: 20 } })
+
+    await listShareLinks({ page: 1, size: 20, passwordEnabled: true })
+
+    expect(mocks.get).toHaveBeenCalledWith(`${API_BASE}/sharelinks`, {
+      params: { page: 1, size: 20, passwordEnabled: true },
     })
   })
 })
