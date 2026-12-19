@@ -52,6 +52,12 @@ function close() {
   emit('update:visible', false)
 }
 
+function onModalVisibleChange(value: boolean) {
+  if (!value) {
+    close()
+  }
+}
+
 function pathOf(itemId: string): string {
   return itemPaths.value[itemId] || itemId
 }
@@ -62,7 +68,12 @@ function sizeText(size?: number | null): string {
 </script>
 
 <template>
-  <VModal :visible="visible" title="分享统计" :width="640" @close="close">
+  <VModal
+    :visible="visible"
+    title="分享统计"
+    :width="640"
+    @update:visible="onModalVisibleChange"
+  >
     <div v-if="loading" class="flex justify-center py-10">
       <VLoading />
     </div>
