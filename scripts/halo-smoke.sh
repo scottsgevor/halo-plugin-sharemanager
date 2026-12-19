@@ -464,20 +464,32 @@ LIST_TOTAL_AFTER=$((LIST_TOTAL_BEFORE + 6))
 # keyword 前缀只命中 6 个样本；totalAll 仍为系统全量分享数
 list_assert_counts "page=1&size=100&keyword=${LIST_PREFIX}" 6 "$LIST_TOTAL_AFTER"
 
-# 状态三桶互斥：disabled+expired 归入 expired 而非 disabled
-list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=active" \
+# 4 种 enabled × expired 交集
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=true&expired=false" \
   "$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_PERMANENT_PWD" sorted
-list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=disabled" \
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=false&expired=false" \
   "$L_DISABLED_NOPWD" sorted
-list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=expired" \
-  "$L_EXPIRED_PWD,$L_DISABLED_EXPIRED_NOPWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=true&expired=true" \
+  "$L_EXPIRED_PWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=false&expired=true" \
+  "$L_DISABLED_EXPIRED_NOPWD" sorted
 
-# 提取码筛选与 keyword + state 组合
+# 单维度正交：enabled / expired 各自独立生效
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=false" \
+  "$L_DISABLED_NOPWD,$L_DISABLED_EXPIRED_NOPWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&expired=true" \
+  "$L_EXPIRED_PWD,$L_DISABLED_EXPIRED_NOPWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=true" \
+  "$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_EXPIRED_PWD,$L_PERMANENT_PWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&expired=false" \
+  "$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_DISABLED_NOPWD,$L_PERMANENT_PWD" sorted
+
+# 提取码筛选与 enabled + expired + passwordEnabled 组合
 list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&passwordEnabled=true" \
   "$L_ACTIVE_PWD,$L_EXPIRED_PWD,$L_PERMANENT_PWD" sorted
 list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&passwordEnabled=false" \
   "$L_ACTIVE_NOPWD,$L_DISABLED_NOPWD,$L_DISABLED_EXPIRED_NOPWD" sorted
-list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=active&passwordEnabled=true" \
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&enabled=true&expired=false&passwordEnabled=true" \
   "$L_ACTIVE_PWD,$L_PERMANENT_PWD" sorted
 
 # 排序：expiresAt,asc 永久项排最后，expiresAt,desc 永久项排最前；同级按创建时间倒序
@@ -496,11 +508,12 @@ list_assert_total_eq_total_all "page=1&size=100&sort=title,asc"
 # 空白参数等价默认请求；非空非法参数 400
 list_json "page=1&size=20"
 DEFAULT_LIST_JSON=$(cat "$TMP_DIR/list.json")
-list_json "state=&passwordEnabled=&sort="
+list_json "enabled=&expired=&passwordEnabled=&sort="
 BLANK_LIST_JSON=$(cat "$TMP_DIR/list.json")
 [ "$DEFAULT_LIST_JSON" = "$BLANK_LIST_JSON" ] \
   || fail "空白筛选/排序参数应与默认列表响应一致"
-expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?state=bad"
+expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?enabled=maybe"
+expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?expired=maybe"
 expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?passwordEnabled=maybe"
 expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?sort=bad,asc"
 

@@ -1,6 +1,4 @@
-export type ShareStateFilter = 'active' | 'disabled' | 'expired'
-
-export type SharePasswordFilter = 'true' | 'false'
+export type ShareBooleanFilter = 'true' | 'false'
 
 export const SHARE_SORT_VALUES = [
   'createdAt,desc',
@@ -23,8 +21,9 @@ export interface ShareListQueryState {
   keyword: string
   page: number
   size: number
-  state?: ShareStateFilter
-  passwordEnabled?: SharePasswordFilter
+  enabled?: ShareBooleanFilter
+  expired?: ShareBooleanFilter
+  passwordEnabled?: ShareBooleanFilter
   sort?: ShareSortValue
 }
 
@@ -32,7 +31,8 @@ export interface ShareListApiParams {
   page: number
   size: number
   keyword?: string
-  state?: ShareStateFilter
+  enabled?: boolean
+  expired?: boolean
   passwordEnabled?: boolean
   sort?: ShareSortValue
 }
@@ -41,7 +41,8 @@ const MANAGED_QUERY_KEYS = [
   'keyword',
   'page',
   'size',
-  'state',
+  'enabled',
+  'expired',
   'passwordEnabled',
   'sort',
 ] as const
@@ -75,22 +76,22 @@ function parsePositiveInt(value: unknown, fallback: number): number {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
 }
 
-export function toShareStateFilter(value: unknown): ShareStateFilter | undefined {
-  if (typeof value !== 'string') {
-    return undefined
-  }
-  const normalized = value.trim()
-  return normalized === 'active' || normalized === 'disabled' || normalized === 'expired'
-    ? normalized
-    : undefined
-}
-
-export function toSharePasswordFilter(value: unknown): SharePasswordFilter | undefined {
+export function toShareBooleanFilter(value: unknown): ShareBooleanFilter | undefined {
   if (typeof value !== 'string') {
     return undefined
   }
   const normalized = value.trim()
   return normalized === 'true' || normalized === 'false' ? normalized : undefined
+}
+
+function toBooleanParam(value: ShareBooleanFilter | undefined): boolean | undefined {
+  if (value === 'true') {
+    return true
+  }
+  if (value === 'false') {
+    return false
+  }
+  return undefined
 }
 
 export function toShareSortValue(value: unknown): ShareSortValue | undefined {
@@ -116,8 +117,9 @@ export function parseRouteQuery(
     keyword: firstQueryValue(query.keyword).trim(),
     page,
     size,
-    state: toShareStateFilter(firstQueryValue(query.state)),
-    passwordEnabled: toSharePasswordFilter(firstQueryValue(query.passwordEnabled)),
+    enabled: toShareBooleanFilter(firstQueryValue(query.enabled)),
+    expired: toShareBooleanFilter(firstQueryValue(query.expired)),
+    passwordEnabled: toShareBooleanFilter(firstQueryValue(query.passwordEnabled)),
     sort: toShareSortValue(firstQueryValue(query.sort)),
   }
 }
@@ -140,8 +142,11 @@ export function buildRouteQuery(
   if (state.size !== DEFAULT_SHARE_SIZE) {
     next.size = String(state.size)
   }
-  if (state.state) {
-    next.state = state.state
+  if (state.enabled) {
+    next.enabled = state.enabled
+  }
+  if (state.expired) {
+    next.expired = state.expired
   }
   if (state.passwordEnabled) {
     next.passwordEnabled = state.passwordEnabled
@@ -161,13 +166,17 @@ export function toListParams(state: ShareListQueryState): ShareListApiParams {
   if (keyword) {
     params.keyword = keyword
   }
-  if (state.state) {
-    params.state = state.state
+  const enabled = toBooleanParam(state.enabled)
+  if (enabled !== undefined) {
+    params.enabled = enabled
   }
-  if (state.passwordEnabled === 'true') {
-    params.passwordEnabled = true
-  } else if (state.passwordEnabled === 'false') {
-    params.passwordEnabled = false
+  const expired = toBooleanParam(state.expired)
+  if (expired !== undefined) {
+    params.expired = expired
+  }
+  const passwordEnabled = toBooleanParam(state.passwordEnabled)
+  if (passwordEnabled !== undefined) {
+    params.passwordEnabled = passwordEnabled
   }
   if (state.sort && state.sort !== DEFAULT_SHARE_SORT) {
     params.sort = state.sort
@@ -183,7 +192,8 @@ export function sameShareListState(
     a.keyword.trim() === b.keyword.trim() &&
     a.page === b.page &&
     a.size === b.size &&
-    a.state === b.state &&
+    a.enabled === b.enabled &&
+    a.expired === b.expired &&
     a.passwordEnabled === b.passwordEnabled &&
     (a.sort ?? DEFAULT_SHARE_SORT) === (b.sort ?? DEFAULT_SHARE_SORT)
   )

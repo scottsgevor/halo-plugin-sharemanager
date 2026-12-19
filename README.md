@@ -5,7 +5,7 @@
 ## 功能
 
 - 分享文件 / 文件夹（文件夹支持上传目录、ZIP 解压导入）
-- 管理列表支持按状态（启用中 / 已停用 / 已过期）、提取码筛选，以及按创建时间、到期时间、标题排序
+- 管理列表支持按启停状态（启用中 / 已停用）、有效期（未过期 / 已过期）、提取码筛选，以及按创建时间、到期时间、标题排序
 - 文件存储复用 Halo 附件存储策略（local / S3 / OSS 等），上传即成为附件，由 Halo 管理生命周期
 - 本地附件直链保护：新上传文件使用随机存储键，访客下载经受控端点（支持 Range），分享附件在 `/upload/**` 下的直接访问会被拦截
 - 删除分享或移除条目时默认同时删除上传的附件；可在分享管理页「存储与删除」中关闭，关闭后附件保留为未分组
@@ -46,7 +46,7 @@
 
 Console API 的 `PUT /sharelinks/{name}` 为**全量替换**语义：省略 `description` 会清空描述，`expiresAt: null` 表示永久有效；不支持 PATCH 式部分更新。
 
-Console API 的 `GET /sharelinks` 支持可选查询参数：`page`（默认 1）、`size`（默认 20，范围 1-100）、`keyword`（标题前缀）、`state`（`active` / `disabled` / `expired`，其中 `expired` 优先，包含已停用且已过期的分享）、`passwordEnabled`（`true` / `false`）、`sort`（`createdAt` / `expiresAt` / `title` 加 `,asc` 或 `,desc`，默认 `createdAt,desc`）；省略或空白参数使用默认行为，非空非法值返回 400。响应保留 `items`、`total`、`page`、`size`，并返回未筛选总数 `totalAll`（`total` 为当前筛选条件下的匹配总数）。
+Console API 的 `GET /sharelinks` 支持可选查询参数：`page`（默认 1）、`size`（默认 20，范围 1-100）、`keyword`（标题前缀）、`enabled`（`true` / `false`，启停状态）、`expired`（`true` / `false`，`true` 表示 `expiresAt <= now`，`false` 表示未过期含永久有效；与 `enabled` 可独立组合）、`passwordEnabled`（`true` / `false`）、`sort`（`createdAt` / `expiresAt` / `title` 加 `,asc` 或 `,desc`，默认 `createdAt,desc`）；省略或空白参数使用默认行为，非空非法值返回 400。响应保留 `items`、`total`、`page`、`size`，并返回未筛选总数 `totalAll`（`total` 为当前筛选条件下的匹配总数）。
 
 ## 数据与隐私
 

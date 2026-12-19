@@ -48,15 +48,13 @@ import {
   sameShareListState,
   serializeQuery,
   toListParams,
-  toSharePasswordFilter,
+  toShareBooleanFilter,
   toShareSortValue,
-  toShareStateFilter,
 } from '@/share-list-query'
 import type {
+  ShareBooleanFilter,
   ShareListQueryState,
-  SharePasswordFilter,
   ShareSortValue,
-  ShareStateFilter,
 } from '@/share-list-query'
 import {
   buildShareUrl,
@@ -79,8 +77,9 @@ const appliedHasFilter = ref(false)
 const page = ref(initialQuery.page)
 const size = ref(initialQuery.size)
 const keyword = ref(initialQuery.keyword)
-const stateFilter = ref<ShareStateFilter | undefined>(initialQuery.state)
-const passwordFilter = ref<SharePasswordFilter | undefined>(
+const enabledFilter = ref<ShareBooleanFilter | undefined>(initialQuery.enabled)
+const expiredFilter = ref<ShareBooleanFilter | undefined>(initialQuery.expired)
+const passwordFilter = ref<ShareBooleanFilter | undefined>(
   initialQuery.passwordEnabled,
 )
 const sort = ref<ShareSortValue | undefined>(initialQuery.sort)
@@ -90,18 +89,23 @@ const canManage = ref(false)
 const hasFilter = computed(
   () =>
     keyword.value.trim() !== '' ||
-    stateFilter.value !== undefined ||
+    enabledFilter.value !== undefined ||
+    expiredFilter.value !== undefined ||
     passwordFilter.value !== undefined,
 )
 const hasActiveConditions = computed(
   () => hasFilter.value || sort.value !== undefined,
 )
 
-const stateOptions = [
+const enabledOptions = [
   { label: '全部' },
-  { label: '启用中', value: 'active' },
-  { label: '已停用', value: 'disabled' },
-  { label: '已过期', value: 'expired' },
+  { label: '启用中', value: 'true' },
+  { label: '已停用', value: 'false' },
+]
+const expiredOptions = [
+  { label: '全部' },
+  { label: '未过期', value: 'false' },
+  { label: '已过期', value: 'true' },
 ]
 const passwordOptions = [
   { label: '全部' },
@@ -156,7 +160,8 @@ function currentQueryState(): ShareListQueryState {
     keyword: keyword.value,
     page: page.value,
     size: size.value,
-    state: stateFilter.value,
+    enabled: enabledFilter.value,
+    expired: expiredFilter.value,
     passwordEnabled: passwordFilter.value,
     sort: sort.value,
   }
@@ -194,13 +199,18 @@ function resetPageAndReload() {
   load()
 }
 
-function onStateChange(value: unknown) {
-  stateFilter.value = toShareStateFilter(value)
+function onEnabledChange(value: unknown) {
+  enabledFilter.value = toShareBooleanFilter(value)
+  resetPageAndReload()
+}
+
+function onExpiredChange(value: unknown) {
+  expiredFilter.value = toShareBooleanFilter(value)
   resetPageAndReload()
 }
 
 function onPasswordChange(value: unknown) {
-  passwordFilter.value = toSharePasswordFilter(value)
+  passwordFilter.value = toShareBooleanFilter(value)
   resetPageAndReload()
 }
 
@@ -212,7 +222,8 @@ function onSortChange(value: unknown) {
 function resetFilters() {
   cancelKeywordTimer()
   keyword.value = ''
-  stateFilter.value = undefined
+  enabledFilter.value = undefined
+  expiredFilter.value = undefined
   passwordFilter.value = undefined
   sort.value = undefined
   page.value = 1
@@ -233,7 +244,8 @@ function applyRouteQuery(query: Record<string, unknown>) {
   }
   cancelKeywordTimer()
   keyword.value = parsed.keyword
-  stateFilter.value = parsed.state
+  enabledFilter.value = parsed.enabled
+  expiredFilter.value = parsed.expired
   passwordFilter.value = parsed.passwordEnabled
   sort.value = parsed.sort
   page.value = parsed.page
@@ -310,7 +322,8 @@ async function load() {
     const params = toListParams(currentQueryState())
     const requestHasFilter =
       params.keyword !== undefined ||
-      params.state !== undefined ||
+      params.enabled !== undefined ||
+      params.expired !== undefined ||
       params.passwordEnabled !== undefined
     const result = await listShareLinks(params)
     if (seq !== requestSeq) {
@@ -509,10 +522,16 @@ load()
               @click="resetFilters"
             />
             <FilterDropdown
-              :model-value="stateFilter"
-              label="状态"
-              :items="stateOptions"
-              @update:model-value="onStateChange"
+              :model-value="enabledFilter"
+              label="启停"
+              :items="enabledOptions"
+              @update:model-value="onEnabledChange"
+            />
+            <FilterDropdown
+              :model-value="expiredFilter"
+              label="有效期"
+              :items="expiredOptions"
+              @update:model-value="onExpiredChange"
             />
             <FilterDropdown
               :model-value="passwordFilter"
@@ -742,9 +761,9 @@ load()
 }
 
 .share-list-search {
-  flex: 1 1 14rem;
+  flex: 1 1 12rem;
   min-width: 0;
-  max-width: 28rem;
+  max-width: 16rem;
 }
 
 .share-list-search :deep(.formkit-outer) {
@@ -775,7 +794,7 @@ load()
   }
 
   .share-list-toolbar-row {
-    flex: 1 1 18rem;
+    flex: 1 1 16rem;
   }
 
   .share-list-filters {
