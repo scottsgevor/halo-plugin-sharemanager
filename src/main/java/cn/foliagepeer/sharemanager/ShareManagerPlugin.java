@@ -12,6 +12,7 @@ import cn.foliagepeer.sharemanager.service.ShareLinkService;
 import cn.foliagepeer.sharemanager.service.ShareSettingsService;
 import cn.foliagepeer.sharemanager.service.ShareStatsService;
 import cn.foliagepeer.sharemanager.service.ShareZipService;
+import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -99,6 +100,20 @@ public class ShareManagerPlugin extends BasePlugin {
                 .indexFunc(link -> link.getSpec().getSlug()));
             indexSpecs.add(IndexSpecs.<ShareLink, String>single("spec.title", String.class)
                 .indexFunc(link -> link.getSpec().getTitle()));
+            indexSpecs.add(IndexSpecs.<ShareLink, Boolean>single("spec.enabled", Boolean.class)
+                .indexFunc(link -> link.getSpec().isEnabled()));
+            indexSpecs.add(IndexSpecs.<ShareLink, Boolean>single("spec.passwordEnabled",
+                    Boolean.class)
+                .indexFunc(link -> link.getSpec().isPasswordEnabled()));
+            indexSpecs.add(IndexSpecs.<ShareLink, Instant>single("spec.expiresAt", Instant.class)
+                .indexFunc(link -> link.getSpec().getExpiresAt()));
+            // SingleValueIndex 按 Instant 自然序比较；永久有效用 Instant.MAX 让升序排在最后
+            indexSpecs.add(IndexSpecs.<ShareLink, Instant>single("spec.expiresAtSort",
+                    Instant.class)
+                .indexFunc(link -> {
+                    var expiresAt = link.getSpec().getExpiresAt();
+                    return expiresAt == null ? Instant.MAX : expiresAt;
+                }));
         });
         schemeManager.register(ShareStat.class);
         schemeManager.register(FileStat.class);

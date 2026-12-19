@@ -1,5 +1,6 @@
 <script lang="ts" setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Dialog,
   IconAddCircle,
@@ -42,6 +43,22 @@ import {
 import type { PolicyOption, SharePrefixConfig } from '@/api'
 import type { ShareLinkVo } from '@/types'
 import {
+  buildRouteQuery,
+  parseRouteQuery,
+  sameShareListState,
+  serializeQuery,
+  toListParams,
+  toSharePasswordFilter,
+  toShareSortValue,
+  toShareStateFilter,
+} from '@/share-list-query'
+import type {
+  ShareListQueryState,
+  SharePasswordFilter,
+  ShareSortValue,
+  ShareStateFilter,
+} from '@/share-list-query'
+import {
   buildShareUrl,
   copyText,
   expiryStatus,
@@ -49,15 +66,55 @@ import {
   formatShareCopyText,
 } from '@/utils'
 
+const route = useRoute()
+const router = useRouter()
+const initialQuery = parseRouteQuery(route.query as Record<string, unknown>)
+
 const loading = ref(false)
 const initialized = ref(false)
 const items = ref<ShareLinkVo[]>([])
 const total = ref(0)
-const page = ref(1)
-const size = ref(20)
-const keyword = ref('')
+const totalAll = ref(0)
+const page = ref(initialQuery.page)
+const size = ref(initialQuery.size)
+const keyword = ref(initialQuery.keyword)
+const stateFilter = ref<ShareStateFilter | undefined>(initialQuery.state)
+const passwordFilter = ref<SharePasswordFilter | undefined>(
+  initialQuery.passwordEnabled,
+)
+const sort = ref<ShareSortValue | undefined>(initialQuery.sort)
 const sharePrefix = ref('share')
 const canManage = ref(false)
+
+const hasFilter = computed(
+  () =>
+    keyword.value.trim() !== '' ||
+    stateFilter.value !== undefined ||
+    passwordFilter.value !== undefined,
+)
+const hasActiveConditions = computed(
+  () => hasFilter.value || sort.value !== undefined,
+)
+
+const stateOptions = [
+  { label: '全部' },
+  { label: '启用中', value: 'active' },
+  { label: '已停用', value: 'disabled' },
+  { label: '已过期', value: 'expired' },
+]
+const passwordOptions = [
+  { label: '全部' },
+  { label: '有提取码', value: 'true' },
+  { label: '无提取码', value: 'false' },
+]
+const sortOptions = [
+  { label: '最新创建（默认）' },
+  { label: '最早创建', value: 'createdAt,asc' },
+  { label: '到期时间：近→远（永久有效排最后）', value: 'expiresAt,asc' },
+  { label: '到期时间：远→近（永久有效排最前）', value: 'expiresAt,desc' },
+  { label: '标题：A→Z', value: 'title,asc' },
+  { label: '标题：Z→A', value: 'title,desc' },
+]
 
 const MANAGE_PERMISSION = 'plugin:sharemanager:share:manage'
 
@@ -82,15 +139,115 @@ const policyOptions = computed(() => [
   })),
 ])
 
+const SEARCH_DEBOUNCE_MS = 300
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+let requestSeq = 0
 
-watch(keyword, () => {
-  clearTimeout(searchTimer)
+function cancelKeywordTimer() {
+  if (searchTimer !== undefined) {
+    clearTimeout(searchTimer)
+    searchTimer = undefined
+  }
+}
+
+function currentQueryState(): ShareListQueryState {
+  return {
+    keyword: keyword.value,
+    page: page.value,
+    size: size.value,
+    state: stateFilter.value,
+    passwordEnabled: passwordFilter.value,
+    sort: sort.value,
+  }
+}
+
+function syncRouteQuery() {
+  const nextQuery = buildRouteQuery(
+    currentQueryState(),
+    route.query as Record<string, unknown>,
+  )
+  if (
+    serializeQuery(route.query as Record<string, unknown>) ===
+    serializeQuery(nextQuery)
+  ) {
+    return
+  }
+  router.replace({ query: nextQuery as any }).catch(() => undefined)
+}
+
+function onKeywordInput(value: unknown) {
+  keyword.value = typeof value === 'string' ? value : ''
+  cancelKeywordTimer()
   searchTimer = setTimeout(() => {
+    searchTimer = undefined
     page.value = 1
+    syncRouteQuery()
     load()
-  }, 300)
-})
+  }, SEARCH_DEBOUNCE_MS)
+}
+
+function resetPageAndReload() {
+  cancelKeywordTimer()
+  page.value = 1
+  syncRouteQuery()
+  load()
+}
+
+function onStateChange(value: unknown) {
+  stateFilter.value = toShareStateFilter(value)
+  resetPageAndReload()
+}
+
+function onPasswordChange(value: unknown) {
+  passwordFilter.value = toSharePasswordFilter(value)
+  resetPageAndReload()
+}
+
+function onSortChange(value: unknown) {
+  sort.value = toShareSortValue(value)
+  resetPageAndReload()
+}
+
+function resetFilters() {
+  cancelKeywordTimer()
+  keyword.value = ''
+  stateFilter.value = undefined
+  passwordFilter.value = undefined
+  sort.value = undefined
+  page.value = 1
+  syncRouteQuery()
+  load()
+}
+
+function onPageChange() {
+  cancelKeywordTimer()
+  syncRouteQuery()
+  load()
+}
+
+function applyRouteQuery(query: Record<string, unknown>) {
+  const parsed = parseRouteQuery(query)
+  if (sameShareListState(parsed, currentQueryState())) {
+    return
+  }
+  cancelKeywordTimer()
+  keyword.value = parsed.keyword
+  stateFilter.value = parsed.state
+  passwordFilter.value = parsed.passwordEnabled
+  sort.value = parsed.sort
+  page.value = parsed.page
+  size.value = parsed.size
+  load()
+}
+
+watch(
+  () => route.query,
+  (query) => {
+    applyRouteQuery(query as Record<string, unknown>)
+  },
+)
+
+onBeforeUnmount(cancelKeywordTimer)
 
 function applyConfig(config: SharePrefixConfig) {
   sharePrefix.value = config.sharePrefix || 'share'
@@ -142,20 +299,28 @@ async function resolveCanManage(): Promise<boolean> {
 }
 
 async function load() {
+  const seq = ++requestSeq
   loading.value = true
   try {
     await ensureConfig()
-    const result = await listShareLinks({
-      page: page.value,
-      size: size.value,
-      keyword: keyword.value.trim() || undefined,
-    })
+    if (seq !== requestSeq) {
+      return
+    }
+    const result = await listShareLinks(toListParams(currentQueryState()))
+    if (seq !== requestSeq) {
+      return
+    }
     items.value = result.items || []
     total.value = result.total || 0
+    totalAll.value = result.totalAll ?? total.value
   } catch (e: any) {
-    Toast.error(e?.response?.data?.detail || e?.message || '加载失败')
+    if (seq === requestSeq) {
+      Toast.error(e?.response?.data?.detail || e?.message || '加载失败')
+    }
   } finally {
-    loading.value = false
+    if (seq === requestSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -313,15 +478,47 @@ load()
   <div class="m-0 md:m-4">
     <VCard :body-class="['!p-0']">
       <template #header>
-        <div class="flex w-full items-center justify-between gap-3 px-4 py-3">
-          <SearchInput
-            v-model="keyword"
-            class="w-full max-w-md"
-            placeholder="搜索分享标题…"
-          />
-          <span class="hidden shrink-0 text-sm text-gray-500 sm:block">
-            共 {{ total }} 个分享
-          </span>
+        <div class="share-list-toolbar">
+          <div class="share-list-toolbar-row">
+            <SearchInput
+              :model-value="keyword"
+              class="share-list-search"
+              placeholder="搜索分享标题…"
+              @update:model-value="onKeywordInput"
+            />
+            <span class="share-list-total">
+              <template v-if="hasFilter">
+                筛选结果 {{ total }} / 共 {{ totalAll }} 个分享
+              </template>
+              <template v-else>
+                共 {{ totalAll }} 个分享
+              </template>
+            </span>
+          </div>
+          <div class="share-list-filters">
+            <FilterCleanButton
+              v-if="hasActiveConditions"
+              @click="resetFilters"
+            />
+            <FilterDropdown
+              :model-value="stateFilter"
+              label="状态"
+              :items="stateOptions"
+              @update:model-value="onStateChange"
+            />
+            <FilterDropdown
+              :model-value="passwordFilter"
+              label="提取码"
+              :items="passwordOptions"
+              @update:model-value="onPasswordChange"
+            />
+            <FilterDropdown
+              :model-value="sort"
+              label="排序"
+              :items="sortOptions"
+              @update:model-value="onSortChange"
+            />
+          </div>
         </div>
       </template>
 
@@ -330,20 +527,20 @@ load()
       </div>
       <VEmpty
         v-else-if="items.length === 0"
-        :title="keyword.trim() ? '未找到匹配的分享' : '暂无分享'"
+        :title="totalAll === 0 ? '暂无分享' : '未找到匹配的分享'"
         :message="
-          keyword.trim()
-            ? '换个关键词试试'
-            : '点击右上角「新建分享」创建第一个分享链接'
+          totalAll === 0
+            ? '点击右上角「新建分享」创建第一个分享链接'
+            : '调整关键词或筛选条件后重试'
         "
       >
         <div class="mt-4 flex justify-center">
           <VButton
-            v-if="keyword.trim()"
+            v-if="totalAll > 0"
             type="secondary"
-            @click="keyword = ''"
+            @click="resetFilters"
           >
-            清除搜索
+            重置筛选
           </VButton>
           <VButton v-else-if="canManage" type="primary" @click="openCreate">
             新建分享
@@ -454,7 +651,7 @@ load()
             v-model:size="size"
             :total="total"
             :size-options="[10, 20, 50]"
-            @change="load"
+            @change="onPageChange"
           />
         </div>
       </template>
@@ -520,6 +717,60 @@ load()
 </template>
 
 <style scoped>
+.share-list-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+}
+
+.share-list-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.share-list-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 28rem;
+}
+
+.share-list-total {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  color: #6b7280;
+}
+
+.share-list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  min-width: 0;
+}
+
+@media (min-width: 48rem) {
+  .share-list-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .share-list-toolbar-row {
+    flex: 1 1 18rem;
+  }
+
+  .share-list-filters {
+    flex-shrink: 0;
+  }
+}
+
 .share-header-actions {
   flex-wrap: wrap;
   justify-content: flex-end;

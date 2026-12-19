@@ -16,6 +16,7 @@ import cn.foliagepeer.sharemanager.service.UploadBatchGuard;
 import cn.foliagepeer.sharemanager.util.FileNames;
 import cn.foliagepeer.sharemanager.util.Ids;
 import cn.foliagepeer.sharemanager.util.PasswordAccessPolicy;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -45,6 +46,7 @@ import run.halo.app.extension.GroupVersion;
 import run.halo.app.extension.ListOptions;
 import run.halo.app.extension.PageRequestImpl;
 import run.halo.app.extension.ReactiveExtensionClient;
+import run.halo.app.extension.index.query.Condition;
 import run.halo.app.extension.index.query.Queries;
 
 @Slf4j
@@ -218,34 +220,171 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
             shareSettingsService.updateBasicSettings(fields)));
     }
 
-    private Mono<ServerResponse> listShareLinks(ServerRequest request) {
+    private static final String FIELD_CREATED_AT = "metadata.creationTimestamp";
+
+    private static final String FIELD_TITLE = "spec.title";
+
+    private static final String FIELD_EXPIRES_AT = "spec.expiresAt";
+
+    private static final String FIELD_EXPIRES_AT_SORT = "spec.expiresAtSort";
+
+    private static final String FIELD_ENABLED = "spec.enabled";
+
+    private static final String FIELD_PASSWORD_ENABLED = "spec.passwordEnabled";
+
+    enum ShareListState {
+        ACTIVE, DISABLED, EXPIRED
+    }
+
+    record ShareListQuery(int page, int size, String keyword, ShareListState state,
+                          Boolean passwordEnabled, String sort) {
+        boolean hasFilter() {
+            return !keyword.isEmpty() || state != null || passwordEnabled != null;
+        }
+    }
+
+    Mono<ServerResponse> listShareLinks(ServerRequest request) {
+        return Mono.defer(() -> {
+            var query = parseListQuery(request);
+            var options = buildListOptions(query.keyword(), query.state(),
+                query.passwordEnabled(), Instant.now());
+            var pageRequest = PageRequestImpl.of(query.page(), query.size(),
+                resolveListSort(query.sort()));
+            return passwordAccessPolicy.mayReadPassword().flatMap(mayRead ->
+                client.listBy(ShareLink.class, options, pageRequest)
+                    .flatMap(result -> Flux.fromIterable(result.getItems())
+                        .concatMap(link -> client.fetch(ShareStat.class,
+                                link.getMetadata().getName())
+                            .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
+                            .map(stat -> voMapper.toVo(link, stat,
+                                mayRead ? shareLinkService.decryptPasswordForAdmin(link)
+                                    : null)))
+                        .collectList()
+                        .flatMap(items -> {
+                            Mono<Long> totalAllMono = query.hasFilter()
+                                ? client.countBy(ShareLink.class, new ListOptions())
+                                    .defaultIfEmpty(0L)
+                                : Mono.just(result.getTotal());
+                            return totalAllMono.map(totalAll -> {
+                                var body = new LinkedHashMap<String, Object>();
+                                body.put("items", items);
+                                body.put("total", result.getTotal());
+                                body.put("page", result.getPage());
+                                body.put("size", result.getSize());
+                                body.put("totalAll", totalAll);
+                                return body;
+                            });
+                        }))
+                    .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
+                        .bodyValue(body)));
+        });
+    }
+
+    static ShareListQuery parseListQuery(ServerRequest request) {
         int page = Math.max(parseInt(request.queryParam("page").orElse("1"), 1), 1);
         int size = parseInt(request.queryParam("size").orElse("20"), 20);
         size = Math.min(Math.max(size, 1), 100);
         var keyword = request.queryParam("keyword").orElse("").trim();
-        var builder = ListOptions.builder();
-        if (!keyword.isEmpty()) {
-            builder.fieldQuery(Queries.startsWith("spec.title", keyword));
+        var state = parseStateFilter(trimmedQueryParam(request, "state"));
+        var passwordEnabled = parseBooleanFilter(
+            trimmedQueryParam(request, "passwordEnabled"), "passwordEnabled");
+        var sort = trimmedQueryParam(request, "sort");
+        if (sort != null) {
+            resolveListSort(sort);
         }
-        var pageRequest = PageRequestImpl.of(page, size,
-            Sort.by(Sort.Order.desc("metadata.creationTimestamp")));
-        return passwordAccessPolicy.mayReadPassword().flatMap(mayRead ->
-            client.listBy(ShareLink.class, builder.build(), pageRequest)
-                .flatMap(result -> Flux.fromIterable(result.getItems())
-                    .concatMap(link -> client.fetch(ShareStat.class,
-                            link.getMetadata().getName())
-                        .defaultIfEmpty(ShareLinkVoMapper.emptyStat())
-                        .map(stat -> voMapper.toVo(link, stat,
-                            mayRead ? shareLinkService.decryptPasswordForAdmin(link)
-                                : null)))
-                    .collectList()
-                    .map(items -> Map.of(
-                        "items", items,
-                        "total", result.getTotal(),
-                        "page", result.getPage(),
-                        "size", result.getSize())))
-                .flatMap(body -> ServerResponse.ok().contentType(APPLICATION_JSON)
-                    .bodyValue(body)));
+        return new ShareListQuery(page, size, keyword, state, passwordEnabled, sort);
+    }
+
+    private static String trimmedQueryParam(ServerRequest request, String name) {
+        var value = request.queryParam(name);
+        if (value == null) {
+            return null;
+        }
+        return value.map(String::trim)
+            .filter(item -> !item.isEmpty())
+            .orElse(null);
+    }
+
+    private static ShareListState parseStateFilter(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        return switch (raw) {
+            case "active" -> ShareListState.ACTIVE;
+            case "disabled" -> ShareListState.DISABLED;
+            case "expired" -> ShareListState.EXPIRED;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "状态筛选无效: " + raw);
+        };
+    }
+
+    private static Boolean parseBooleanFilter(String raw, String name) {
+        if (raw == null) {
+            return null;
+        }
+        return switch (raw) {
+            case "true" -> Boolean.TRUE;
+            case "false" -> Boolean.FALSE;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                name + " 筛选无效: " + raw);
+        };
+    }
+
+    static Sort resolveListSort(String raw) {
+        if (raw == null) {
+            return defaultListSort();
+        }
+        return switch (raw) {
+            case "createdAt,asc" -> Sort.by(Sort.Order.asc(FIELD_CREATED_AT));
+            case "createdAt,desc" -> defaultListSort();
+            case "title,asc" -> Sort.by(Sort.Order.asc(FIELD_TITLE));
+            case "title,desc" -> Sort.by(Sort.Order.desc(FIELD_TITLE));
+            case "expiresAt,asc" -> Sort.by(
+                Sort.Order.asc(FIELD_EXPIRES_AT_SORT),
+                Sort.Order.desc(FIELD_CREATED_AT));
+            case "expiresAt,desc" -> Sort.by(
+                Sort.Order.desc(FIELD_EXPIRES_AT_SORT),
+                Sort.Order.desc(FIELD_CREATED_AT));
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "排序参数无效: " + raw);
+        };
+    }
+
+    private static Sort defaultListSort() {
+        return Sort.by(Sort.Order.desc(FIELD_CREATED_AT));
+    }
+
+    static ListOptions buildListOptions(String keyword, ShareListState state,
+                                        Boolean passwordEnabled, Instant now) {
+        var conditions = new ArrayList<Condition>();
+        if (keyword != null && !keyword.isEmpty()) {
+            conditions.add(Queries.startsWith(FIELD_TITLE, keyword));
+        }
+        if (state != null) {
+            conditions.add(stateCondition(state, now));
+        }
+        if (passwordEnabled != null) {
+            conditions.add(Queries.equal(FIELD_PASSWORD_ENABLED, passwordEnabled));
+        }
+        if (conditions.isEmpty()) {
+            return new ListOptions();
+        }
+        var condition = conditions.get(0);
+        for (int i = 1; i < conditions.size(); i++) {
+            condition = Queries.and(condition, conditions.get(i));
+        }
+        return ListOptions.builder().fieldQuery(condition).build();
+    }
+
+    static Condition stateCondition(ShareListState state, Instant now) {
+        var notExpired = Queries.or(
+            Queries.isNull(FIELD_EXPIRES_AT),
+            Queries.greaterThan(FIELD_EXPIRES_AT, now, false));
+        return switch (state) {
+            case ACTIVE -> Queries.and(Queries.equal(FIELD_ENABLED, true), notExpired);
+            case DISABLED -> Queries.and(Queries.equal(FIELD_ENABLED, false), notExpired);
+            case EXPIRED -> Queries.lessThan(FIELD_EXPIRES_AT, now, true);
+        };
     }
 
     private Mono<ServerResponse> createShareLink(ServerRequest request) {

@@ -33,6 +33,7 @@ export interface ShareLinkDetail extends ShareLinkVo {
 export interface ListResult {
   items: ShareLinkVo[]
   total: number
+  totalAll?: number
   page: number
   size: number
 }

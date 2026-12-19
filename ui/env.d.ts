@@ -7,6 +7,8 @@
 declare module 'vue' {
   export interface GlobalComponents {
     AttachmentSelectorModal: any
+    FilterCleanButton: any
+    FilterDropdown: any
     SearchInput: any
     FormKit: any
   }

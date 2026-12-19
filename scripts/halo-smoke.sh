@@ -382,4 +382,131 @@ done
 RESIDUE_FILES=$(find "$UPLOAD_DIR" -name '*-abortprobe-*' 2>/dev/null | wc -l)
 [ "$RESIDUE_FILES" = 0 ] || echo "WARN: 存储层取消路径残留 $RESIDUE_FILES 个无记录临时文件（Halo 存储层行为，插件层无法清理）"
 
+echo '== 列表筛选、排序与 totalAll =='
+LIST_PREFIX='smoke-list-'
+LIST_TOTAL_BEFORE=$(curl -sS -b "$COOKIE" "$CONSOLE_API/sharelinks?page=1&size=1" | json_get total)
+[ -n "$LIST_TOTAL_BEFORE" ] || fail "创建列表样本前无法读取分享总数"
+
+create_list_sample() { # $1=后缀 $2=passwordEnabled $3=expiresAt JSON 字面量 $4=enabled
+  local payload name
+  payload="{\"title\":\"${LIST_PREFIX}$1\",\"description\":null,\"passwordEnabled\":$2,\"password\":\"Ab3k\",\"expiresAt\":$3,\"enabled\":$4}"
+  name=$(curl -sS -b "$COOKIE" -X POST "$CONSOLE_API/sharelinks" \
+    -H 'Content-Type: application/json' -d "$payload" | json_get name)
+  [ -n "$name" ] || fail "创建列表样本失败：$1"
+  sleep 0.05
+  printf '%s' "$name"
+}
+
+list_json() {
+  local status
+  status=$(curl -sS -o "$TMP_DIR/list.json" -w '%{http_code}' -b "$COOKIE" \
+    "$CONSOLE_API/sharelinks?$1" || true)
+  if [ "$status" != "200" ]; then
+    cat "$TMP_DIR/list.json" >&2 || true
+    fail "列表请求期望 200，实际 $status：$1"
+  fi
+}
+
+list_assert_counts() { # $1=query $2=期望 total $3=期望 totalAll
+  list_json "$1"
+  python3 - "$TMP_DIR/list.json" "$2" "$3" <<'PY' || fail "列表计数不符：$1（期望 total=$2 totalAll=$3）"
+import json,sys
+d=json.load(open(sys.argv[1]))
+for key in ("items","total","page","size","totalAll"):
+    if key not in d:
+        print("missing key:", key, file=sys.stderr)
+        raise SystemExit(1)
+if str(d["total"]) != sys.argv[2] or str(d["totalAll"]) != sys.argv[3]:
+    print("got total/totalAll:", d["total"], d["totalAll"], file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+list_assert_total_eq_total_all() {
+  list_json "$1"
+  python3 -c 'import json,sys
+d = json.load(open(sys.argv[1]))
+for key in ("items", "total", "page", "size", "totalAll"):
+    if key not in d:
+        print("missing key:", key, file=sys.stderr)
+        raise SystemExit(1)
+if d["total"] != d["totalAll"]:
+    print("got total/totalAll:", d["total"], d["totalAll"], file=sys.stderr)
+    raise SystemExit(1)' "$TMP_DIR/list.json" || fail "仅排序场景 total 应等于 totalAll：$1"
+}
+
+list_assert_names() { # $1=query $2=期望名称 CSV $3=sorted|ordered
+  list_json "$1"
+  python3 - "$TMP_DIR/list.json" "$2" "$3" <<'PY' || fail "列表名称/顺序不符：$1（期望=$2，模式=$3）"
+import json,sys
+d = json.load(open(sys.argv[1]))
+got = [item["name"] for item in d.get("items", [])]
+want = [item for item in sys.argv[2].split(",") if item]
+if sys.argv[3] == "sorted":
+    got = sorted(got)
+    want = sorted(want)
+if got != want:
+    print("got:", got, file=sys.stderr)
+    print("want:", want, file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
+# 创建 6 个隔离样本：active/permanent、active+未来到期、disabled、enabled+过期、disabled+过期、permanent
+L_ACTIVE_PWD=$(create_list_sample "active-pwd" true null true)
+L_ACTIVE_NOPWD=$(create_list_sample "active-nopwd" false '"2099-01-01T00:00:00Z"' true)
+L_DISABLED_NOPWD=$(create_list_sample "disabled-nopwd" false null false)
+L_EXPIRED_PWD=$(create_list_sample "expired-pwd" true '"2000-01-01T00:00:00Z"' true)
+L_DISABLED_EXPIRED_NOPWD=$(create_list_sample "disabled-expired-nopwd" false '"2001-01-01T00:00:00Z"' false)
+L_PERMANENT_PWD=$(create_list_sample "permanent-pwd" true null true)
+LIST_TOTAL_AFTER=$((LIST_TOTAL_BEFORE + 6))
+
+# keyword 前缀只命中 6 个样本；totalAll 仍为系统全量分享数
+list_assert_counts "page=1&size=100&keyword=${LIST_PREFIX}" 6 "$LIST_TOTAL_AFTER"
+
+# 状态三桶互斥：disabled+expired 归入 expired 而非 disabled
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=active" \
+  "$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_PERMANENT_PWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=disabled" \
+  "$L_DISABLED_NOPWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=expired" \
+  "$L_EXPIRED_PWD,$L_DISABLED_EXPIRED_NOPWD" sorted
+
+# 提取码筛选与 keyword + state 组合
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&passwordEnabled=true" \
+  "$L_ACTIVE_PWD,$L_EXPIRED_PWD,$L_PERMANENT_PWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&passwordEnabled=false" \
+  "$L_ACTIVE_NOPWD,$L_DISABLED_NOPWD,$L_DISABLED_EXPIRED_NOPWD" sorted
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&state=active&passwordEnabled=true" \
+  "$L_ACTIVE_PWD,$L_PERMANENT_PWD" sorted
+
+# 排序：expiresAt,asc 永久项排最后，expiresAt,desc 永久项排最前；同级按创建时间倒序
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&sort=expiresAt,asc" \
+  "$L_EXPIRED_PWD,$L_DISABLED_EXPIRED_NOPWD,$L_ACTIVE_NOPWD,$L_PERMANENT_PWD,$L_DISABLED_NOPWD,$L_ACTIVE_PWD" ordered
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&sort=expiresAt,desc" \
+  "$L_PERMANENT_PWD,$L_DISABLED_NOPWD,$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_DISABLED_EXPIRED_NOPWD,$L_EXPIRED_PWD" ordered
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&sort=title,asc" \
+  "$L_ACTIVE_NOPWD,$L_ACTIVE_PWD,$L_DISABLED_EXPIRED_NOPWD,$L_DISABLED_NOPWD,$L_EXPIRED_PWD,$L_PERMANENT_PWD" ordered
+list_assert_names "page=1&size=100&keyword=${LIST_PREFIX}&sort=createdAt,asc" \
+  "$L_ACTIVE_PWD,$L_ACTIVE_NOPWD,$L_DISABLED_NOPWD,$L_EXPIRED_PWD,$L_DISABLED_EXPIRED_NOPWD,$L_PERMANENT_PWD" ordered
+
+# 仅 sort 不算筛选：total == totalAll
+list_assert_total_eq_total_all "page=1&size=100&sort=title,asc"
+
+# 空白参数等价默认请求；非空非法参数 400
+list_json "page=1&size=20"
+DEFAULT_LIST_JSON=$(cat "$TMP_DIR/list.json")
+list_json "state=&passwordEnabled=&sort="
+BLANK_LIST_JSON=$(cat "$TMP_DIR/list.json")
+[ "$DEFAULT_LIST_JSON" = "$BLANK_LIST_JSON" ] \
+  || fail "空白筛选/排序参数应与默认列表响应一致"
+expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?state=bad"
+expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?passwordEnabled=maybe"
+expect_code 400 -b "$COOKIE" "$CONSOLE_API/sharelinks?sort=bad,asc"
+
+for sample in "$L_ACTIVE_PWD" "$L_ACTIVE_NOPWD" "$L_DISABLED_NOPWD" \
+  "$L_EXPIRED_PWD" "$L_DISABLED_EXPIRED_NOPWD" "$L_PERMANENT_PWD"; do
+  expect_code 204 -b "$COOKIE" -X DELETE "$CONSOLE_API/sharelinks/$sample"
+done
+
 echo 'SMOKE OK'
