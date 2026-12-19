@@ -543,7 +543,7 @@ load()
             </div>
             <button
               type="button"
-              class="group shrink-0 cursor-pointer rounded p-1 hover:bg-gray-200 disabled:cursor-default disabled:opacity-60"
+              class="group ml-auto shrink-0 cursor-pointer rounded p-1 hover:bg-gray-200 disabled:cursor-default disabled:opacity-60"
               title="刷新"
               aria-label="刷新"
               :aria-busy="loading"
