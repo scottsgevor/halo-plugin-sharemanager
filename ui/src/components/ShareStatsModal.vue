@@ -78,7 +78,7 @@ function sizeText(size?: number | null): string {
       <VLoading />
     </div>
     <div v-else-if="stats" class="space-y-4">
-      <div class="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-2 gap-y-3 rounded-xl bg-gray-50 p-3 sm:gap-3 sm:p-4">
+      <div class="share-stats-grid grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-2 gap-y-3 rounded-xl bg-gray-50 p-3 sm:gap-3 sm:p-4">
         <div class="flex min-w-0 flex-col items-center text-center">
           <div class="flex h-8 items-center justify-center text-2xl font-bold tabular-nums text-gray-900">
             {{ stats.accessCount }}
@@ -138,3 +138,15 @@ function sizeText(size?: number | null): string {
     </template>
   </VModal>
 </template>
+
+<style scoped>
+.share-stats-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 40rem) {
+  .share-stats-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+</style>
