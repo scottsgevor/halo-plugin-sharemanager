@@ -191,5 +191,9 @@ describe('share list query helpers', () => {
       serializeQuery({ size: '20', page: '1', ignore: undefined, tab: 'a' }),
     ).toBe('page=1&size=20&tab=a')
     expect(serializeQuery({ a: ['2', '1'] })).toBe('a=2&a=1')
+    expect(serializeQuery({ keyword: 'a&b=1' })).toBe('keyword=a%26b%3D1')
+    expect(serializeQuery({ keyword: 'a&b=1' })).not.toBe(
+      serializeQuery({ keyword: 'a', b: '1' }),
+    )
   })
 })

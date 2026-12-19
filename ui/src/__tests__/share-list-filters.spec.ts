@@ -41,12 +41,16 @@ describe('share link list filter and sort guards', () => {
   })
 
   it('distinguishes empty system from filtered empty state', () => {
+    expect(template).toContain('<template v-if="appliedHasFilter">')
+    expect(template).not.toContain('<template v-if="hasFilter">')
+    expect(template).toContain('v-if="hasActiveConditions"')
+    expect(list).toContain('const appliedHasFilter = ref(false)')
+    expect(list).toContain('appliedHasFilter.value = requestHasFilter')
     expect(list).toContain('totalAll.value = result.totalAll ?? total.value')
     expect(template).toContain("totalAll === 0 ? '暂无分享' : '未找到匹配的分享'")
     expect(template).toContain('重置筛选')
     expect(template).toContain('<template #actions>')
     expect(list).toContain('function resetFilters()')
-    expect(template).toContain('v-if="hasActiveConditions"')
   })
 
   it('clears keyword debounce timers on reset, filter changes, and route updates', () => {

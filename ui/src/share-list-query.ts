@@ -202,6 +202,9 @@ export function serializeQuery(query: Record<string, unknown>): string {
       }
       return leftKey < rightKey ? -1 : 1
     })
-    .map(([key, value]) => `${key}=${value}`)
+    .map(
+      ([key, value]) =>
+        `${encodeURIComponent(key)}=${encodeURIComponent(value)}`,
+    )
     .join('&')
 }

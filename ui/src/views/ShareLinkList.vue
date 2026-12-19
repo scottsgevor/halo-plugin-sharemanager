@@ -75,6 +75,7 @@ const initialized = ref(false)
 const items = ref<ShareLinkVo[]>([])
 const total = ref(0)
 const totalAll = ref(0)
+const appliedHasFilter = ref(false)
 const page = ref(initialQuery.page)
 const size = ref(initialQuery.size)
 const keyword = ref(initialQuery.keyword)
@@ -306,13 +307,19 @@ async function load() {
     if (seq !== requestSeq) {
       return
     }
-    const result = await listShareLinks(toListParams(currentQueryState()))
+    const params = toListParams(currentQueryState())
+    const requestHasFilter =
+      params.keyword !== undefined ||
+      params.state !== undefined ||
+      params.passwordEnabled !== undefined
+    const result = await listShareLinks(params)
     if (seq !== requestSeq) {
       return
     }
     items.value = result.items || []
     total.value = result.total || 0
     totalAll.value = result.totalAll ?? total.value
+    appliedHasFilter.value = requestHasFilter
   } catch (e: any) {
     if (seq === requestSeq) {
       Toast.error(e?.response?.data?.detail || e?.message || '加载失败')
@@ -488,7 +495,7 @@ load()
               />
             </div>
             <span class="share-list-total">
-              <template v-if="hasFilter">
+              <template v-if="appliedHasFilter">
                 筛选结果 {{ total }} / 共 {{ totalAll }} 个分享
               </template>
               <template v-else>
