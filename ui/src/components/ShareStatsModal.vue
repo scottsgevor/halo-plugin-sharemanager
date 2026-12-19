@@ -78,27 +78,27 @@ function sizeText(size?: number | null): string {
       <VLoading />
     </div>
     <div v-else-if="stats" class="space-y-4">
-      <div class="grid grid-cols-2 gap-3 rounded-xl bg-gray-50 p-4 md:grid-cols-4">
-        <div class="text-center">
-          <div class="text-2xl font-bold text-gray-900">
+      <div class="grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-2 gap-y-3 rounded-xl bg-gray-50 p-3 sm:gap-3 sm:p-4">
+        <div class="flex min-w-0 flex-col items-center text-center">
+          <div class="flex h-8 items-center justify-center text-2xl font-bold tabular-nums text-gray-900">
             {{ stats.accessCount }}
           </div>
           <div class="mt-1 text-xs text-gray-500">访问次数</div>
         </div>
-        <div class="text-center">
-          <div class="text-2xl font-bold text-gray-900">
+        <div class="flex min-w-0 flex-col items-center text-center">
+          <div class="flex h-8 items-center justify-center text-2xl font-bold tabular-nums text-gray-900">
             {{ stats.downloadCount }}
           </div>
           <div class="mt-1 text-xs text-gray-500">下载次数</div>
         </div>
-        <div class="text-center">
-          <div class="break-all text-sm font-medium text-gray-900">
+        <div class="flex min-w-0 flex-col items-center text-center">
+          <div class="flex h-8 items-center justify-center whitespace-nowrap tabular-nums text-xs font-medium text-gray-900 sm:text-sm">
             {{ formatDate(stats.lastAccessAt) }}
           </div>
           <div class="mt-1 text-xs text-gray-500">最近访问</div>
         </div>
-        <div class="text-center">
-          <div class="text-sm font-medium text-gray-900">
+        <div class="flex min-w-0 flex-col items-center text-center">
+          <div class="flex h-8 items-center justify-center whitespace-nowrap tabular-nums text-sm font-medium text-gray-900">
             {{ sizeText(share?.totalSize) }}
           </div>
           <div class="mt-1 text-xs text-gray-500">分享大小</div>
@@ -112,7 +112,7 @@ function sizeText(size?: number | null): string {
           <tr class="border-b text-left text-gray-500">
             <th class="py-2 pr-3 font-medium">文件</th>
             <th class="w-24 py-2 pr-3 font-medium">下载次数</th>
-            <th class="w-40 py-2 font-medium">最近下载</th>
+            <th class="w-40 whitespace-nowrap py-2 font-medium">最近下载</th>
           </tr>
         </thead>
         <tbody>
@@ -123,7 +123,7 @@ function sizeText(size?: number | null): string {
           >
             <td class="break-all py-2 pr-3">{{ pathOf(file.itemId) }}</td>
             <td class="py-2 pr-3">{{ file.downloadCount }}</td>
-            <td class="py-2">{{ formatDate(file.lastDownloadAt) }}</td>
+            <td class="whitespace-nowrap tabular-nums py-2">{{ formatDate(file.lastDownloadAt) }}</td>
           </tr>
         </tbody>
       </table>
