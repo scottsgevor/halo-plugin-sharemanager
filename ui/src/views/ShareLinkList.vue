@@ -840,6 +840,7 @@ load()
 
 .share-list-table :deep(table) {
   table-layout: fixed;
+  min-width: 61rem;
 }
 
 .share-list-table :deep(.entity-start-wrapper) {
@@ -851,63 +852,20 @@ load()
 }
 
 .share-list-table :deep(.entity-end-wrapper) {
-  width: 224px !important;
+  width: 808px !important;
 }
 
 .share-meta-group {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 16px;
-}
-
-.share-expiry-col,
-.share-content-col,
-.share-stats-col {
-  display: none;
 }
 
 .share-actions {
   display: flex;
   flex-shrink: 0;
   align-items: center;
-  gap: 8px;
-}
-
-@media (min-width: 40rem) {
-  .share-actions {
-    gap: 12px;
-  }
-}
-
-@media (min-width: 48rem) {
-  .share-list-table :deep(.entity-end-wrapper) {
-    width: 344px !important;
-  }
-
-  .share-meta-group {
-    display: flex;
-  }
-}
-
-@media (min-width: 64rem) {
-  .share-list-table :deep(.entity-end-wrapper) {
-    width: 508px !important;
-  }
-
-  .share-expiry-col {
-    display: block;
-  }
-}
-
-@media (min-width: 80rem) {
-  .share-list-table :deep(.entity-end-wrapper) {
-    width: 808px !important;
-  }
-
-  .share-content-col,
-  .share-stats-col {
-    display: block;
-  }
+  gap: 12px;
 }
 }
 </style>

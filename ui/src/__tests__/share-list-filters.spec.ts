@@ -42,9 +42,7 @@ describe('share link list filter and sort guards', () => {
     expect(styleBlock).toContain('flex: 1 1 16rem')
     expect(template).toContain('class="share-list-total"')
     expect(template).not.toContain('hidden sm:block')
-    expect(styleBlock).toContain('width: 224px')
-    expect(styleBlock).toContain('width: 344px')
-    expect(styleBlock).toContain('width: 508px')
+    expect(styleBlock).toContain('min-width: 61rem')
     expect(styleBlock).toContain('width: 808px')
   })
 

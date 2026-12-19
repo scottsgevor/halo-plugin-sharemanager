@@ -85,7 +85,7 @@ describe('Halo 2.28 plugin CSS layer guards', () => {
     expect(listSource).toContain('class="share-list-page"')
     expect(listSource).toContain('.share-list-page')
     expect(listSource).toContain('margin: 1rem;')
-    expect(listSource).toContain('width: 224px !important;')
+    expect(listSource).toContain('min-width: 61rem;')
     expect(listSource).toContain('width: 808px !important;')
   })
 })
