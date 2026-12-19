@@ -44,6 +44,7 @@ describe('share link list filter and sort guards', () => {
     expect(list).toContain('totalAll.value = result.totalAll ?? total.value')
     expect(template).toContain("totalAll === 0 ? '暂无分享' : '未找到匹配的分享'")
     expect(template).toContain('重置筛选')
+    expect(template).toContain('<template #actions>')
     expect(list).toContain('function resetFilters()')
     expect(template).toContain('v-if="hasActiveConditions"')
   })

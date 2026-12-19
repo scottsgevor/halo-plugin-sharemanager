@@ -534,7 +534,7 @@ load()
             : '调整关键词或筛选条件后重试'
         "
       >
-        <div class="mt-4 flex justify-center">
+        <template #actions>
           <VButton
             v-if="totalAll > 0"
             type="secondary"
@@ -545,7 +545,7 @@ load()
           <VButton v-else-if="canManage" type="primary" @click="openCreate">
             新建分享
           </VButton>
-        </div>
+        </template>
       </VEmpty>
 
       <VEntityContainer v-else class="share-list-table">
