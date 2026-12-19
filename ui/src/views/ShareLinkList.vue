@@ -480,12 +480,13 @@ load()
       <template #header>
         <div class="share-list-toolbar">
           <div class="share-list-toolbar-row">
-            <SearchInput
-              :model-value="keyword"
-              class="share-list-search"
-              placeholder="搜索分享标题…"
-              @update:model-value="onKeywordInput"
-            />
+            <div class="share-list-search">
+              <SearchInput
+                :model-value="keyword"
+                placeholder="搜索分享标题…"
+                @update:model-value="onKeywordInput"
+              />
+            </div>
             <span class="share-list-total">
               <template v-if="hasFilter">
                 筛选结果 {{ total }} / 共 {{ totalAll }} 个分享
@@ -737,6 +738,10 @@ load()
   flex: 1 1 14rem;
   min-width: 0;
   max-width: 28rem;
+}
+
+.share-list-search :deep(.formkit-outer) {
+  width: 100%;
 }
 
 .share-list-total {
