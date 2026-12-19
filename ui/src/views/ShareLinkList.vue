@@ -467,23 +467,17 @@ load()
         <span class="whitespace-nowrap text-sm text-gray-500">
           当前访问前缀：/{{ sharePrefix }}/
         </span>
-        <VButton v-if="canManage" type="secondary" @click="openSettings">
+        <VButton v-if="canManage" type="default" @click="openSettings">
           <template #icon>
             <IconSettings />
           </template>
           设置
         </VButton>
-        <VButton v-if="canManage" type="secondary" @click="openPolicy">
+        <VButton v-if="canManage" type="default" @click="openPolicy">
           <template #icon>
             <IconDatabase2Line />
           </template>
           存储与删除
-        </VButton>
-        <VButton :loading="loading" @click="load">
-          <template #icon>
-            <IconRefreshLine />
-          </template>
-          刷新
         </VButton>
         <VButton v-if="canManage" type="primary" @click="openCreate">
           <template #icon>
@@ -516,35 +510,51 @@ load()
               </template>
             </span>
           </div>
-          <div class="share-list-filters">
-            <FilterCleanButton
-              v-if="hasActiveConditions"
-              @click="resetFilters"
-            />
-            <FilterDropdown
-              :model-value="enabledFilter"
-              label="启停"
-              :items="enabledOptions"
-              @update:model-value="onEnabledChange"
-            />
-            <FilterDropdown
-              :model-value="expiredFilter"
-              label="有效期"
-              :items="expiredOptions"
-              @update:model-value="onExpiredChange"
-            />
-            <FilterDropdown
-              :model-value="passwordFilter"
-              label="提取码"
-              :items="passwordOptions"
-              @update:model-value="onPasswordChange"
-            />
-            <FilterDropdown
-              :model-value="sort"
-              label="排序"
-              :items="sortOptions"
-              @update:model-value="onSortChange"
-            />
+          <div class="share-list-toolbar-actions">
+            <div class="share-list-filters">
+              <FilterCleanButton
+                v-if="hasActiveConditions"
+                @click="resetFilters"
+              />
+              <FilterDropdown
+                :model-value="enabledFilter"
+                label="启停"
+                :items="enabledOptions"
+                @update:model-value="onEnabledChange"
+              />
+              <FilterDropdown
+                :model-value="expiredFilter"
+                label="有效期"
+                :items="expiredOptions"
+                @update:model-value="onExpiredChange"
+              />
+              <FilterDropdown
+                :model-value="passwordFilter"
+                label="提取码"
+                :items="passwordOptions"
+                @update:model-value="onPasswordChange"
+              />
+              <FilterDropdown
+                :model-value="sort"
+                label="排序"
+                :items="sortOptions"
+                @update:model-value="onSortChange"
+              />
+            </div>
+            <button
+              type="button"
+              class="group shrink-0 cursor-pointer rounded p-1 hover:bg-gray-200 disabled:cursor-default disabled:opacity-60"
+              title="刷新"
+              aria-label="刷新"
+              :aria-busy="loading"
+              :disabled="loading"
+              @click="load"
+            >
+              <IconRefreshLine
+                :class="{ 'animate-spin text-gray-900': loading }"
+                class="h-4 w-4 text-gray-600 group-hover:text-gray-900"
+              />
+            </button>
           </div>
         </div>
       </template>
@@ -777,6 +787,15 @@ load()
   color: #6b7280;
 }
 
+.share-list-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .share-list-filters {
   display: flex;
   flex-wrap: wrap;
@@ -797,8 +816,9 @@ load()
     flex: 1 1 16rem;
   }
 
-  .share-list-filters {
+  .share-list-toolbar-actions {
     flex-shrink: 0;
+    justify-content: flex-end;
   }
 }
 
