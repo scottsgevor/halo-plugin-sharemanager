@@ -489,7 +489,7 @@ load()
     </template>
   </VPageHeader>
 
-  <div class="m-0 md:m-4">
+  <div class="share-list-page">
     <VCard :body-class="['!p-0']">
       <template #header>
         <div class="share-list-toolbar">
@@ -753,6 +753,16 @@ load()
 </template>
 
 <style scoped>
+.share-list-page {
+  margin: 0;
+}
+
+@media (min-width: 48rem) {
+  .share-list-page {
+    margin: 1rem;
+  }
+}
+
 .share-list-toolbar {
   display: flex;
   flex-direction: column;
