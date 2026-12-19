@@ -129,6 +129,12 @@ function close() {
   emit('update:visible', false)
 }
 
+function onModalVisibleChange(value: boolean) {
+  if (!value) {
+    close()
+  }
+}
+
 async function onFilesChanged() {
   if (internalName.value) {
     await loadDetail(internalName.value)
@@ -189,7 +195,7 @@ async function save() {
     :title="isEdit ? '编辑分享' : '新建分享'"
     :width="720"
     :mount-to-body="true"
-    @close="close"
+    @update:visible="onModalVisibleChange"
   >
     <div v-if="loadingDetail" class="flex justify-center py-10">
       <VLoading />

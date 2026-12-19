@@ -127,6 +127,12 @@ async function save() {
 function close() {
   emit('update:visible', false)
 }
+
+function onModalVisibleChange(value: boolean) {
+  if (!value) {
+    close()
+  }
+}
 </script>
 
 <template>
@@ -135,7 +141,7 @@ function close() {
     title="分享设置"
     :width="640"
     :mount-to-body="true"
-    @close="close"
+    @update:visible="onModalVisibleChange"
   >
     <div v-if="loading" class="flex justify-center py-12">
       <VLoading />

@@ -708,11 +708,10 @@ load()
     @saved="onSettingsSaved"
   />
   <VModal
-    :visible="policyVisible"
+    v-model:visible="policyVisible"
     title="存储与删除设置"
     :width="520"
     :mount-to-body="true"
-    @close="policyVisible = false"
   >
     <div class="space-y-3">
       <p class="text-sm text-gray-500">
