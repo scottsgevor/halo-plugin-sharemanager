@@ -78,7 +78,7 @@ function sizeText(size?: number | null): string {
       <VLoading />
     </div>
     <div v-else-if="stats" class="space-y-4">
-      <div class="share-stats-grid grid grid-cols-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-2 gap-y-3 rounded-xl bg-gray-50 p-3 sm:gap-3 sm:p-4">
+      <div class="share-stats-grid grid rounded-xl bg-gray-50">
         <div class="flex min-w-0 flex-col items-center text-center">
           <div class="flex h-8 items-center justify-center text-2xl font-bold tabular-nums text-gray-900">
             {{ stats.accessCount }}
@@ -92,7 +92,7 @@ function sizeText(size?: number | null): string {
           <div class="mt-1 text-xs text-gray-500">下载次数</div>
         </div>
         <div class="flex min-w-0 flex-col items-center text-center">
-          <div class="flex h-8 items-center justify-center whitespace-nowrap tabular-nums text-xs font-medium text-gray-900 sm:text-sm">
+          <div class="share-stats-time flex h-8 items-center justify-center whitespace-nowrap tabular-nums font-medium text-gray-900">
             {{ formatDate(stats.lastAccessAt) }}
           </div>
           <div class="mt-1 text-xs text-gray-500">最近访问</div>
@@ -140,13 +140,30 @@ function sizeText(size?: number | null): string {
 </template>
 
 <style scoped>
+@layer halo-plugins.sharemanager {
 .share-stats-grid {
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 8px;
+  padding: 12px;
+}
+
+.share-stats-time {
+  font-size: 0.75rem;
+  line-height: 1rem;
 }
 
 @media (min-width: 40rem) {
   .share-stats-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 12px;
+    padding: 16px;
   }
+
+  .share-stats-time {
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+  }
+}
 }
 </style>

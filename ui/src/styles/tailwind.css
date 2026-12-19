@@ -1,10 +1,7 @@
 /*
- * 仅引入 theme 与 utilities，跳过 preflight，
- * 避免覆盖 Halo Console 的全局样式；
- * 工具类在插件页面内生效，保证与后台视觉一致。
+ * 按 Halo 2.28 官方插件 CSS 层规范输出工具类，兼容 Halo 2.27.3 与 2.28+：
+ * 仅生成 utilities（编译期通过 @reference 获取主题），不输出默认主题变量与 preflight。
  */
-@layer theme, base, components, utilities;
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css" layer(utilities);
-
+@reference "tailwindcss";
+@import "tailwindcss/utilities.css" layer(halo-plugins.sharemanager.utilities);
 @source "../";
