@@ -308,35 +308,39 @@ class ShareConsoleEndpointTest {
     }
 
     @Test
-    void listConditionsCoverKeywordStatePasswordAndTotalAll() {
+    void listConditionsCoverKeywordEnabledExpiredPasswordAndTotalAll() {
         var now = Instant.parse("2026-06-01T00:00:00Z");
+        var notExpired =
+            "(spec.expiresAt IS NULL OR spec.expiresAt > 2026-06-01T00:00:00Z)";
 
-        assertNull(ShareConsoleEndpoint.buildListOptions("", null, null, now)
+        assertNull(ShareConsoleEndpoint.buildListOptions("", null, null, null, now)
             .getFieldSelector());
-        assertEquals(
-            "(spec.enabled = true AND (spec.expiresAt IS NULL OR spec.expiresAt > 2026-06-01T00:00:00Z))",
-            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.ACTIVE, now)
-                .toString());
-        assertEquals(
-            "(spec.enabled = false AND (spec.expiresAt IS NULL OR spec.expiresAt > 2026-06-01T00:00:00Z))",
-            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.DISABLED, now)
-                .toString());
         assertEquals("spec.expiresAt <= 2026-06-01T00:00:00Z",
-            ShareConsoleEndpoint.stateCondition(ShareConsoleEndpoint.ShareListState.EXPIRED, now)
-                .toString());
+            ShareConsoleEndpoint.expiredCondition(true, now).toString());
+        assertEquals(notExpired,
+            ShareConsoleEndpoint.expiredCondition(false, now).toString());
 
-        var options = ShareConsoleEndpoint.buildListOptions("测试",
-            ShareConsoleEndpoint.ShareListState.ACTIVE, true, now);
+        assertEquals("(spec.enabled = true AND " + notExpired + ")",
+            ShareConsoleEndpoint.buildListOptions("", true, false, null, now)
+                .toCondition().toString());
+        assertEquals("(spec.enabled = true AND spec.expiresAt <= 2026-06-01T00:00:00Z)",
+            ShareConsoleEndpoint.buildListOptions("", true, true, null, now)
+                .toCondition().toString());
+        assertEquals("(spec.enabled = false AND " + notExpired + ")",
+            ShareConsoleEndpoint.buildListOptions("", false, false, null, now)
+                .toCondition().toString());
+        assertEquals("(spec.enabled = false AND spec.expiresAt <= 2026-06-01T00:00:00Z)",
+            ShareConsoleEndpoint.buildListOptions("", false, true, null, now)
+                .toCondition().toString());
+
+        var options = ShareConsoleEndpoint.buildListOptions("测试", true, false, true, now);
         var condition = options.toCondition().toString();
         assertTrue(condition.contains("spec.title STARTS WITH 测试"));
         assertTrue(condition.contains("spec.enabled = true"));
+        assertTrue(condition.contains("spec.expiresAt IS NULL"));
+        assertTrue(condition.contains("spec.expiresAt > 2026-06-01T00:00:00Z"));
         assertFalse(condition.contains("spec.expiresAt <= "));
         assertTrue(condition.contains("spec.passwordEnabled = true"));
-        // active 条件中同时保留 expiresAt 为空的分支与 > now 分支
-        var activeCondition = ShareConsoleEndpoint.stateCondition(
-            ShareConsoleEndpoint.ShareListState.ACTIVE, now).toString();
-        assertTrue(activeCondition.contains("spec.expiresAt IS NULL"));
-        assertTrue(activeCondition.contains("spec.expiresAt > 2026-06-01T00:00:00Z"));
 
         when(client.listBy(eq(ShareLink.class), any(ListOptions.class), any(PageRequest.class)))
             .thenReturn(Mono.just(new ListResult<ShareLink>(1, 20, 0, List.of())));
@@ -345,15 +349,18 @@ class ShareConsoleEndpointTest {
         var optionsCaptor = ArgumentCaptor.forClass(ListOptions.class);
         var request = listRequest(Map.of(
             "keyword", " 测试 ",
-            "state", "active",
+            "enabled", "true",
+            "expired", "false",
             "passwordEnabled", "true"));
         var response = evaluate(endpoint.listShareLinks(request),
             "ROLE_sharemanager-role-manage");
 
         assertNotNull(response);
         verify(client).listBy(eq(ShareLink.class), optionsCaptor.capture(), any(PageRequest.class));
-        assertTrue(optionsCaptor.getValue().toCondition().toString()
-            .contains("spec.passwordEnabled = true"));
+        var captured = optionsCaptor.getValue().toCondition().toString();
+        assertTrue(captured.contains("spec.enabled = true"));
+        assertTrue(captured.contains("spec.expiresAt IS NULL"));
+        assertTrue(captured.contains("spec.passwordEnabled = true"));
         verify(client).countBy(eq(ShareLink.class), any(ListOptions.class));
     }
 
@@ -392,33 +399,43 @@ class ShareConsoleEndpointTest {
             "page", "0",
             "size", "1000",
             "keyword", "  标题  ",
-            "state", "  ",
-            "passwordEnabled", "",
+            "enabled", "  ",
+            "expired", "",
+            "passwordEnabled", " ",
             "sort", " ")));
 
         assertEquals(1, query.page());
         assertEquals(100, query.size());
         assertEquals("标题", query.keyword());
-        assertNull(query.state());
+        assertNull(query.enabled());
+        assertNull(query.expired());
         assertNull(query.passwordEnabled());
         assertNull(query.sort());
         assertTrue(query.hasFilter());
 
         var sortOnly = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
             "sort", "title,asc")));
-        assertNull(sortOnly.state());
+        assertNull(sortOnly.enabled());
+        assertNull(sortOnly.expired());
         assertNull(sortOnly.passwordEnabled());
         assertEquals("title,asc", sortOnly.sort());
         assertFalse(sortOnly.hasFilter());
 
         var filtered = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
-            "state", "disabled",
+            "enabled", "false",
+            "expired", "true",
             "passwordEnabled", "false",
             "sort", "expiresAt,desc")));
-        assertEquals(ShareConsoleEndpoint.ShareListState.DISABLED, filtered.state());
+        assertEquals(Boolean.FALSE, filtered.enabled());
+        assertEquals(Boolean.TRUE, filtered.expired());
         assertEquals(Boolean.FALSE, filtered.passwordEnabled());
         assertEquals("expiresAt,desc", filtered.sort());
         assertTrue(filtered.hasFilter());
+
+        var singleDimension = ShareConsoleEndpoint.parseListQuery(listRequest(Map.of(
+            "enabled", "false")));
+        assertEquals(Boolean.FALSE, singleDimension.enabled());
+        assertTrue(singleDimension.hasFilter());
     }
 
     @Test
@@ -455,7 +472,8 @@ class ShareConsoleEndpointTest {
     @Test
     void listRejectsNonEmptyInvalidParamsWith400() {
         for (var params : List.of(
-            Map.of("state", "bad"),
+            Map.of("enabled", "maybe"),
+            Map.of("expired", "maybe"),
             Map.of("passwordEnabled", "maybe"),
             Map.of("sort", "bad,asc"),
             Map.of("sort", "createdAt"))) {

@@ -232,22 +232,19 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
 
     private static final String FIELD_PASSWORD_ENABLED = "spec.passwordEnabled";
 
-    enum ShareListState {
-        ACTIVE, DISABLED, EXPIRED
-    }
-
-    record ShareListQuery(int page, int size, String keyword, ShareListState state,
-                          Boolean passwordEnabled, String sort) {
+    record ShareListQuery(int page, int size, String keyword, Boolean enabled,
+                          Boolean expired, Boolean passwordEnabled, String sort) {
         boolean hasFilter() {
-            return !keyword.isEmpty() || state != null || passwordEnabled != null;
+            return !keyword.isEmpty() || enabled != null || expired != null
+                || passwordEnabled != null;
         }
     }
 
     Mono<ServerResponse> listShareLinks(ServerRequest request) {
         return Mono.defer(() -> {
             var query = parseListQuery(request);
-            var options = buildListOptions(query.keyword(), query.state(),
-                query.passwordEnabled(), Instant.now());
+            var options = buildListOptions(query.keyword(), query.enabled(),
+                query.expired(), query.passwordEnabled(), Instant.now());
             var pageRequest = PageRequestImpl.of(query.page(), query.size(),
                 resolveListSort(query.sort()));
             return passwordAccessPolicy.mayReadPassword().flatMap(mayRead ->
@@ -285,14 +282,18 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         int size = parseInt(request.queryParam("size").orElse("20"), 20);
         size = Math.min(Math.max(size, 1), 100);
         var keyword = request.queryParam("keyword").orElse("").trim();
-        var state = parseStateFilter(trimmedQueryParam(request, "state"));
+        var enabled = parseBooleanFilter(
+            trimmedQueryParam(request, "enabled"), "enabled");
+        var expired = parseBooleanFilter(
+            trimmedQueryParam(request, "expired"), "expired");
         var passwordEnabled = parseBooleanFilter(
             trimmedQueryParam(request, "passwordEnabled"), "passwordEnabled");
         var sort = trimmedQueryParam(request, "sort");
         if (sort != null) {
             resolveListSort(sort);
         }
-        return new ShareListQuery(page, size, keyword, state, passwordEnabled, sort);
+        return new ShareListQuery(page, size, keyword, enabled, expired,
+            passwordEnabled, sort);
     }
 
     private static String trimmedQueryParam(ServerRequest request, String name) {
@@ -303,19 +304,6 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         return value.map(String::trim)
             .filter(item -> !item.isEmpty())
             .orElse(null);
-    }
-
-    private static ShareListState parseStateFilter(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        return switch (raw) {
-            case "active" -> ShareListState.ACTIVE;
-            case "disabled" -> ShareListState.DISABLED;
-            case "expired" -> ShareListState.EXPIRED;
-            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                "状态筛选无效: " + raw);
-        };
     }
 
     private static Boolean parseBooleanFilter(String raw, String name) {
@@ -354,14 +342,17 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         return Sort.by(Sort.Order.desc(FIELD_CREATED_AT));
     }
 
-    static ListOptions buildListOptions(String keyword, ShareListState state,
+    static ListOptions buildListOptions(String keyword, Boolean enabled, Boolean expired,
                                         Boolean passwordEnabled, Instant now) {
         var conditions = new ArrayList<Condition>();
         if (keyword != null && !keyword.isEmpty()) {
             conditions.add(Queries.startsWith(FIELD_TITLE, keyword));
         }
-        if (state != null) {
-            conditions.add(stateCondition(state, now));
+        if (enabled != null) {
+            conditions.add(Queries.equal(FIELD_ENABLED, enabled));
+        }
+        if (expired != null) {
+            conditions.add(expiredCondition(expired, now));
         }
         if (passwordEnabled != null) {
             conditions.add(Queries.equal(FIELD_PASSWORD_ENABLED, passwordEnabled));
@@ -376,15 +367,13 @@ public class ShareConsoleEndpoint implements CustomEndpoint {
         return ListOptions.builder().fieldQuery(condition).build();
     }
 
-    static Condition stateCondition(ShareListState state, Instant now) {
-        var notExpired = Queries.or(
+    static Condition expiredCondition(boolean expired, Instant now) {
+        if (expired) {
+            return Queries.lessThan(FIELD_EXPIRES_AT, now, true);
+        }
+        return Queries.or(
             Queries.isNull(FIELD_EXPIRES_AT),
             Queries.greaterThan(FIELD_EXPIRES_AT, now, false));
-        return switch (state) {
-            case ACTIVE -> Queries.and(Queries.equal(FIELD_ENABLED, true), notExpired);
-            case DISABLED -> Queries.and(Queries.equal(FIELD_ENABLED, false), notExpired);
-            case EXPIRED -> Queries.lessThan(FIELD_EXPIRES_AT, now, true);
-        };
     }
 
     private Mono<ServerResponse> createShareLink(ServerRequest request) {

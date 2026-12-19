@@ -5,7 +5,7 @@ import type {
   ShareLinkVo,
   ShareStatsVo,
 } from '@/types'
-import type { ShareSortValue, ShareStateFilter } from '../share-list-query'
+import type { ShareSortValue } from '../share-list-query'
 
 export const CONSOLE_API = '/apis/console.api.sharemanager.foliagepeer.cn/v1alpha1'
 
@@ -64,7 +64,8 @@ export async function listShareLinks(params: {
   page: number
   size: number
   keyword?: string
-  state?: ShareStateFilter
+  enabled?: boolean
+  expired?: boolean
   passwordEnabled?: boolean
   sort?: ShareSortValue
 }): Promise<ListResult> {
@@ -76,8 +77,11 @@ export async function listShareLinks(params: {
   if (keyword) {
     query.keyword = keyword
   }
-  if (params.state) {
-    query.state = params.state
+  if (params.enabled !== undefined) {
+    query.enabled = params.enabled
+  }
+  if (params.expired !== undefined) {
+    query.expired = params.expired
   }
   if (params.passwordEnabled !== undefined) {
     query.passwordEnabled = params.passwordEnabled

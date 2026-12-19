@@ -63,7 +63,8 @@ describe('listShareLinks', () => {
       page: 2,
       size: 50,
       keyword: ' 标题 ',
-      state: 'active',
+      enabled: false,
+      expired: true,
       passwordEnabled: false,
       sort: 'expiresAt,asc',
     })
@@ -73,7 +74,8 @@ describe('listShareLinks', () => {
         page: 2,
         size: 50,
         keyword: '标题',
-        state: 'active',
+        enabled: false,
+        expired: true,
         passwordEnabled: false,
         sort: 'expiresAt,asc',
       },
@@ -90,13 +92,25 @@ describe('listShareLinks', () => {
     })
   })
 
-  it('keeps passwordEnabled=true when present', async () => {
+  it('keeps boolean filter false values when present', async () => {
     mocks.get.mockResolvedValue({ data: { items: [], total: 0, page: 1, size: 20 } })
 
-    await listShareLinks({ page: 1, size: 20, passwordEnabled: true })
+    await listShareLinks({
+      page: 1,
+      size: 20,
+      enabled: true,
+      expired: false,
+      passwordEnabled: false,
+    })
 
     expect(mocks.get).toHaveBeenCalledWith(`${API_BASE}/sharelinks`, {
-      params: { page: 1, size: 20, passwordEnabled: true },
+      params: {
+        page: 1,
+        size: 20,
+        enabled: true,
+        expired: false,
+        passwordEnabled: false,
+      },
     })
   })
 })

@@ -5,9 +5,8 @@ import {
   sameShareListState,
   serializeQuery,
   toListParams,
-  toSharePasswordFilter,
+  toShareBooleanFilter,
   toShareSortValue,
-  toShareStateFilter,
 } from '../share-list-query'
 
 describe('share list query helpers', () => {
@@ -16,7 +15,8 @@ describe('share list query helpers', () => {
       keyword: '',
       page: 1,
       size: 20,
-      state: undefined,
+      enabled: undefined,
+      expired: undefined,
       passwordEnabled: undefined,
       sort: undefined,
     })
@@ -27,15 +27,17 @@ describe('share list query helpers', () => {
       keyword: '  标题  ',
       page: '0',
       size: '1000',
-      state: '  ',
-      passwordEnabled: '',
+      enabled: '  ',
+      expired: '',
+      passwordEnabled: ' ',
       sort: ' ',
     })
     expect(parsed).toEqual({
       keyword: '标题',
       page: 1,
       size: 100,
-      state: undefined,
+      enabled: undefined,
+      expired: undefined,
       passwordEnabled: undefined,
       sort: undefined,
     })
@@ -43,13 +45,15 @@ describe('share list query helpers', () => {
     const invalid = parseRouteQuery({
       page: 'abc',
       size: '-1',
-      state: 'pending',
-      passwordEnabled: 'yes',
+      enabled: 'maybe',
+      expired: 'yes',
+      passwordEnabled: 'nope',
       sort: 'unknown,asc',
     })
     expect(invalid.page).toBe(1)
     expect(invalid.size).toBe(20)
-    expect(invalid.state).toBeUndefined()
+    expect(invalid.enabled).toBeUndefined()
+    expect(invalid.expired).toBeUndefined()
     expect(invalid.passwordEnabled).toBeUndefined()
     expect(invalid.sort).toBeUndefined()
   })
@@ -59,7 +63,8 @@ describe('share list query helpers', () => {
       parseRouteQuery({
         page: '3',
         size: '50',
-        state: 'expired',
+        enabled: 'false',
+        expired: 'true',
         passwordEnabled: 'false',
         sort: 'expiresAt,desc',
       }),
@@ -67,29 +72,28 @@ describe('share list query helpers', () => {
       keyword: '',
       page: 3,
       size: 50,
-      state: 'expired',
+      enabled: 'false',
+      expired: 'true',
       passwordEnabled: 'false',
       sort: 'expiresAt,desc',
     })
 
     expect(parseRouteQuery({ sort: 'createdAt,desc' }).sort).toBeUndefined()
+    expect(parseRouteQuery({ enabled: 'true' }).enabled).toBe('true')
+    expect(parseRouteQuery({ expired: 'false' }).expired).toBe('false')
     expect(
       parseRouteQuery({ passwordEnabled: 'true' }).passwordEnabled,
     ).toBe('true')
-    expect(parseRouteQuery({ state: 'active' }).state).toBe('active')
-
     expect(parseRouteQuery({ keyword: ['first', 'second'] }).keyword).toBe(
       'first',
     )
   })
 
   it('converts FilterDropdown values without relying on boolean false', () => {
-    expect(toSharePasswordFilter('true')).toBe('true')
-    expect(toSharePasswordFilter('false')).toBe('false')
-    expect(toSharePasswordFilter(false)).toBeUndefined()
-    expect(toSharePasswordFilter('maybe')).toBeUndefined()
-    expect(toShareStateFilter('disabled')).toBe('disabled')
-    expect(toShareStateFilter('bad')).toBeUndefined()
+    expect(toShareBooleanFilter('true')).toBe('true')
+    expect(toShareBooleanFilter('false')).toBe('false')
+    expect(toShareBooleanFilter(false)).toBeUndefined()
+    expect(toShareBooleanFilter('maybe')).toBeUndefined()
     expect(toShareSortValue('expiresAt,asc')).toBe('expiresAt,asc')
     expect(toShareSortValue('createdAt,desc')).toBeUndefined()
     expect(toShareSortValue('bad')).toBeUndefined()
@@ -102,11 +106,12 @@ describe('share list query helpers', () => {
           keyword: '  ',
           page: 1,
           size: 20,
-          state: undefined,
+          enabled: undefined,
+          expired: undefined,
           passwordEnabled: undefined,
           sort: undefined,
         },
-        { tab: 'files', state: 'stale', pagination: '1' },
+        { tab: 'files', enabled: 'true', expired: 'true', pagination: '1' },
       ),
     ).toEqual({ tab: 'files', pagination: '1' })
 
@@ -115,7 +120,8 @@ describe('share list query helpers', () => {
         keyword: ' 标题 ',
         page: 2,
         size: 50,
-        state: 'disabled',
+        enabled: 'false',
+        expired: 'true',
         passwordEnabled: 'false',
         sort: 'title,desc',
       }),
@@ -123,13 +129,14 @@ describe('share list query helpers', () => {
       keyword: '标题',
       page: '2',
       size: '50',
-      state: 'disabled',
+      enabled: 'false',
+      expired: 'true',
       passwordEnabled: 'false',
       sort: 'title,desc',
     })
   })
 
-  it('maps UI state to API params with boolean password filter', () => {
+  it('maps UI state to API params with boolean filters', () => {
     expect(
       toListParams({
         keyword: '  ',
@@ -143,7 +150,8 @@ describe('share list query helpers', () => {
         keyword: ' 标题 ',
         page: 2,
         size: 50,
-        state: 'active',
+        enabled: 'false',
+        expired: 'true',
         passwordEnabled: 'false',
         sort: 'title,asc',
       }),
@@ -151,7 +159,8 @@ describe('share list query helpers', () => {
       page: 2,
       size: 50,
       keyword: '标题',
-      state: 'active',
+      enabled: false,
+      expired: true,
       passwordEnabled: false,
       sort: 'title,asc',
     })
@@ -161,12 +170,16 @@ describe('share list query helpers', () => {
         keyword: '',
         page: 1,
         size: 20,
+        enabled: 'true',
+        expired: 'false',
         passwordEnabled: 'true',
         sort: 'createdAt,desc',
       }),
     ).toEqual({
       page: 1,
       size: 20,
+      enabled: true,
+      expired: false,
       passwordEnabled: true,
     })
   })
@@ -180,8 +193,14 @@ describe('share list query helpers', () => {
     ).toBe(true)
     expect(
       sameShareListState(
-        { keyword: '', page: 1, size: 20, state: 'active' },
-        { keyword: '', page: 1, size: 20, state: 'disabled' },
+        { keyword: '', page: 1, size: 20, enabled: 'true' },
+        { keyword: '', page: 1, size: 20, enabled: 'false' },
+      ),
+    ).toBe(false)
+    expect(
+      sameShareListState(
+        { keyword: '', page: 1, size: 20, expired: 'false' },
+        { keyword: '', page: 1, size: 20, expired: 'true' },
       ),
     ).toBe(false)
   })
